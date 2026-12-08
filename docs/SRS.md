@@ -1,0 +1,976 @@
+# Antibody — Software Requirements Specification
+
+**Version 1.1** · 8 Dec 2026 · Terabyte Trifler
+
+Antibody is an opt-in immune system for Gno.land realms: it blocks an exploit on the attacked realm, immunizes every other subscribed realm within seconds, and publishes an AI-written autopsy read from the attacker's on-chain source. A Next.js mission-control app makes the whole loop visible, and its Attack Lab lets any judge run the attack from their own wallet and watch Antibody stop it. This SRS specifies everything needed to build, test, demo and submit Antibody to the Gnome Tavern hackathon before the **18 Dec 2026, 01:00 UTC (06:30 IST)** deadline.
+
+## Document control
+
+| Field | Value |
+|---|---|
+| Product | Antibody (working name; must not use a "Gno" prefix, see C-9) |
+| Version | 1.1, revised against the published hackathon rules and gno.land docs |
+| Target event | Gnome Tavern Hackathon (DoraHacks), submissions close 18 Dec 2026 01:00 UTC / 06:30 IST |
+| Target network | Gno.land testnet Onyx (Test17), chain-id `onyx-1`; local development on gnodev |
+| Language | Gno (realms and packages), Go (watcher, medic), TypeScript / Next.js (mission-control web app), Markdown via `Render()` (on-chain views) |
+| Status | Draft for build |
+
+### Change log (1.0 → 1.1)
+
+| # | Change | Why | Sections |
+|---|---|---|---|
+| 1 | All package and realm paths move to the deployer's address namespace: `gno.land/p/<ns>/...`, `gno.land/r/<ns>/...` | gno.land docs: custom namespaces are "not currently supported"; deployment is permitted only under `gno.land/{p,r}/{address}/` | C-7, 1.2, 10, App. B |
+| 2 | New component: Mission Control, a Next.js web app, with an interactive Attack Lab | User appeal is 20% of the score, and judges may "access, run, and test" submissions | 1.2, 3, 4, 10 (new FR-F), 15 |
+| 3 | The exploit realm accepts only an allowlist of our own demo and lab realms | The rules disqualify "submitting malicious code"; a general-purpose attack realm would read as one | C-8, FR-D-13, TH-12 |
+| 4 | Lab realms, sandbox antibodies with short expiry, and an automatic lab reset | A judge's own address must not stay blocked, and the lab must be ready for the next visitor | FR-D-17, FR-R-18, FR-W-36 |
+| 5 | Registry JSON getters and a watcher SSE event stream | The web app reads structured data and never parses Markdown | FR-R-35, FR-W-35 |
+| 6 | Network facts confirmed (Onyx endpoints); prize pool, judging weights and retention criteria taken from the official page | Several open questions in 1.0 were answered | 3.4, 16, 18 |
+| 7 | Gno.land `Render()` dashboard kept as the on-chain, verifiable view and the fallback UI | It remains a Gno-native feature and a backup if the web app fails | 2.3, FR-R-30..34 |
+| 8 | New post-hackathon section on the Builder Retention Prize | Up to 3× the upfront prize for mainnet usage and adoption | 18.4 |
+
+**How to read this SRS.** Sections 1–4 explain what Antibody is and why it wins. Sections 5–10 are the functional requirements, one per component, each with a stable ID (FR-G, FR-R, FR-W, FR-M, FR-D, FR-F). Sections 11–14 define interfaces, quality, security and tests. Sections 15–18 are the demo, schedule, risks and submission checklist.
+
+**Priority keys.** **M** = must ship for the demo. **S** = should ship if time allows. **C** = could ship, first to cut. Requirements use "shall" for M, "should" for S, "may" for C.
+
+**Namespace notation.** `<ns>` is the deployer's bech32 address (for example `g1jg8m...sqf5`). `<ns-b>` is the second "other team" address that deploys Vault B. Paths in this document are written with these placeholders; `scripts/deploy.sh` substitutes the real addresses.
+
+---
+
+## 1. Introduction
+
+### 1.1 Purpose
+
+This SRS defines the functional and non-functional requirements of Antibody v1.1. It is the single source of truth for the build team, the demo video and the hackathon README. Every feature in the demo traces to a requirement ID here (Appendix A).
+
+### 1.2 Scope
+
+Antibody v1.1 consists of seven deliverables:
+
+1. **`p/<ns>/antibody`**, a pure Gno package any realm imports to guard its exported functions with runtime invariants, a pause switch and a threat check.
+2. **`r/<ns>/registry`**, a shared realm holding threat fingerprints, trip history, autopsy reports, JSON read APIs and the on-chain `Render()` dashboard.
+3. **Watcher**, an off-chain Go service that reads chain events, confirms attacks, trips breakers, writes fingerprints and streams its decisions to the web app.
+4. **AI Medic**, an off-chain Go service that fetches the attacker's source from the chain and publishes a plain-English autopsy on-chain.
+5. **Invariant packs**, ready-made invariants for GRC20 tokens, vaults and escrows.
+6. **Demo kit**: two independent protocols (Vault A, Vault B), an allowlisted exploit realm, lab copies of the vaults and a scripted attack runner.
+7. **Mission Control**, a Next.js web app: live dashboard, realm and antibody views, autopsy reader, adoption guide and the Attack Lab, with Adena wallet integration.
+
+**Out of scope for v1.1:** mainnet deployment (planned for the retention period, Section 18.4), decentralised watcher sets, staking or slashing of watchers, mempool-level front-running protection, automatic code patching of victim realms, and user accounts or off-chain databases in the web app.
+
+### 1.3 Definitions
+
+| Term | Meaning |
+|---|---|
+| Realm | A stateful Gno smart contract under `gno.land/r/<ns>/...` |
+| Package | A stateless Gno library under `gno.land/p/<ns>/...` |
+| Namespace (`<ns>`) | The deployer's address; the only path prefix that address may deploy under on Onyx |
+| Invariant | A boolean property of a realm's state that must hold after every guarded call |
+| Guard | The `p/<ns>/antibody` wrapper that runs a function body, then checks invariants and the threat list |
+| Trip | Moving a realm's breaker from Active to Paused |
+| Fingerprint | A record identifying an attacker: caller address, calling realm path, source-structure hash |
+| Antibody | A fingerprint published to the registry that subscribed realms enforce |
+| Sandbox antibody | An antibody raised by an Attack Lab realm; it carries a short expiry so visitors are not blocked for long |
+| Subscriber | A realm that consults the registry on each guarded call |
+| Guardian | The key allowed to trip a breaker and write fingerprints (the watcher's key or the realm owner) |
+| Autopsy | The Medic's on-chain report explaining an attack |
+| MsgRun | A Gno transaction that executes ephemeral code without deploying a realm |
+| Mission Control | The Next.js web app (deliverable 7) |
+| Attack Lab | The Mission Control page where a visitor runs the allowlisted exploit against lab realms from their own wallet |
+
+### 1.4 References
+
+- Gno.land documentation, interrealm specification and stdlib (`runtime`, `chain`, `banker`) at docs.gno.land
+- Gno.land networks (chain IDs, RPC and indexer endpoints): docs.gno.land/resources/gnoland-networks
+- Namespaces: docs.gno.land/resources/users-and-teams and docs.gno.land/resources/gno-packages
+- gnodev local development: docs.gno.land/resources/gnodev
+- gnomcp, the Gno MCP server for AI agents (mcp.gno.dev, gnoverse/gno-mcp)
+- tx-indexer, the Tendermint2 indexer with GraphQL (gnolang/tx-indexer)
+- Adena wallet (adena.app) and its injected provider API; GnoScan explorer (gnoscan.io)
+- gno-js-client / tm2-js-client for browser and Node RPC access
+- EIP-7906, Transaction Assertions via State Diff Opcode (draft), as prior art for post-execution assertions
+- Phylax Credible Layer and credible-std, as prior art for assertion-based security
+- ERC-7265 circuit breaker proposal, as prior art for on-chain breakers
+- Gnome Tavern Hackathon details, rules and terms on DoraHacks (dorahacks.io/hackathon/gnome-tavern/detail)
+
+---
+
+## 2. Product vision and winning thesis
+
+**One line:** when one realm on Gno.land is attacked, every other realm becomes immune within seconds, and the attacked realm writes its own post-mortem, because on Gno the attacker's code is public.
+
+### 2.1 The problem
+
+- Exploits finish in under a minute, but most protocols still pause by hand through a multisig, which takes 15–60 minutes.
+- Each protocol defends alone. An attacker who hits one protocol can reuse the same exploit on the next one before anyone reacts.
+- Post-mortems take days because investigators reverse-engineer attacker bytecode.
+- Gno.land has no runtime security layer at all: no invariant enforcement, no shared threat intelligence, no automated response.
+
+### 2.2 Why it is unsolved
+
+| Existing approach | Gap Antibody fills |
+|---|---|
+| Static scanners (about 11 Gnome Tavern entries, e.g. WardScan, gno-sentinel, Realmguard) | Check code before deploy; blind to live attacks |
+| Crucible (fuzzer + invariant arena) | Tests invariants offline; does not enforce them at runtime |
+| Bastion, KilnSwitch, QuorumVault (circuit breakers) | Breakers exist, but nothing detects an attack and trips them automatically |
+| Phylax Credible Layer (EVM) | Enforced only at the sequencer of L2s that adopt it; not on Gno |
+| EIP-7906 (EVM) | Draft; depends on EIP-8141; not on Gno |
+| Hypernative, Hexagate (EVM) | Closed SaaS; each customer protected alone; no shared immunity |
+
+No project, on Gno or elsewhere, combines runtime invariants, automatic pausing, **cross-protocol immunity** and **source-level autopsy**.
+
+### 2.3 Why only Gno can do this
+
+1. **Source on-chain.** Every Gno realm and every MsgRun transaction carries readable Gno source. The Medic reads the attack itself, not bytecode.
+2. **Interrealm identity.** `runtime.PreviousRealm()` tells a guarded realm exactly which realm or user called it, so antibodies can match the calling realm path.
+3. **Composable realms.** One shared registry realm can be imported by any protocol with a single line.
+4. **Render().** The dashboard and every autopsy also exist as Markdown pages on gnoweb, served by the chain itself. Mission Control adds the interactive layer on top; `Render()` stays the verifiable source and the fallback UI.
+5. **gnomcp.** An AI agent can query chain state and source through a standard MCP interface.
+
+### 2.4 Positioning in Gnome Tavern
+
+Of 341 submissions, the largest clusters are escrow and bounty apps (84), games (68), DeFi (52), dev tools (52), AI agents (50) and social (50). Security entries are mostly static scanners. Antibody occupies an empty cell: live, cross-protocol, Gno-native defence with an AI component and a hands-on lab. That matches the hackathon tags (Smart Contracts, AI, DeFi) and gives judges a story, not a feature list.
+
+The official judging weights are: **technical quality 40%**, **user appeal 20%**, **creativity 20%**, **docs and demo 20%**. Section 18.2 maps Antibody to each.
+
+### 2.5 Success criteria for the hackathon
+
+- The 90-second video shows all four acts live on Onyx: block, immunize, herd-reject, autopsy.
+- A judge with a fresh Adena wallet can complete the Attack Lab on the deployed web app in under 3 minutes, including faucet funding.
+- A third-party realm can adopt Antibody by adding one import and wrapping its functions (shown in the README in under 15 lines).
+- Mission Control and the registry `Render()` dashboard both show live data with real trip history.
+- All Must requirements in Sections 5–10 pass their acceptance tests in Section 14.
+
+---
+
+## 3. Overall description
+
+### 3.1 Product perspective
+
+Antibody is a new, self-contained security layer. It sits inside protocols (the guard package), beside them (the registry realm), off-chain (watcher and medic) and in front of users (Mission Control). It integrates with existing Gno infrastructure: gnokey for service signing, Adena for visitor signing, tx-indexer for events, gnomcp for AI access to chain state, gnoweb for on-chain views. It can plug into third-party breakers such as Bastion or KilnSwitch through an adapter interface, but does not depend on them.
+
+### 3.2 Product functions
+
+1. **Guard:** run each protected call, then check invariants, the pause flag and the threat list; revert on failure.
+2. **Detect:** emit a structured event when a guard rejects a call, and let the watcher confirm it.
+3. **Respond:** trip the victim's breaker so retries and variants fail.
+4. **Immunize:** publish the attacker's fingerprint so every subscriber rejects it.
+5. **Diagnose:** read the attacker's source and publish an autopsy.
+6. **Display:** show live status, antibodies, trips and autopsies in Mission Control and on gnoweb.
+7. **Recover:** let the realm owner review, unpause and retire false-positive antibodies.
+8. **Try:** let any visitor run the allowlisted attack against lab realms from their own wallet and watch every step.
+
+### 3.3 User classes
+
+| User | Goal | Interacts through |
+|---|---|---|
+| Protocol developer | Protect a realm with minimal code | Imports `p/<ns>/antibody`, registers invariants; `/adopt` page |
+| Protocol owner / guardian | Respond to incidents, unpause, manage trust | Mission Control with Adena, or gnokey calls to the realm and registry |
+| End user of a protected protocol | Use the protocol safely | Normal calls; sees pause notice in `Render()` and Mission Control |
+| Watcher operator | Run detection and response | Watcher service config and key |
+| Judge / visitor | Understand and try the product | Mission Control and Attack Lab with Adena |
+| Security researcher | Inspect attacks and autopsies | Mission Control autopsy pages; registry dashboard on gnoweb |
+| Attacker (adversary) | Drain funds | Exploit realm or MsgRun |
+
+### 3.4 Operating environment
+
+- **On-chain:** Gno.land testnet Onyx (Test17), chain-id `onyx-1`, RPC `https://rpc.onyx.testnets.gno.land:443` (alias `https://rpc.latest.testnets.gno.land:443`), WebSocket `wss://rpc.onyx.testnets.gno.land:443/websocket`, indexer `https://indexer.onyx.testnets.gno.land/graphql`, faucet via faucet.gno.land. Local development on gnodev. Gno language version current at build time (`gno = "0.9"` or later in `gnomod.toml`).
+- **Off-chain services:** Go 1.22+ on Linux or macOS; tx-indexer GraphQL endpoint (public Onyx indexer or self-hosted); an LLM API for the Medic. Services are hosted on a public host reachable from the web app over HTTPS (small VPS, Fly.io or Cloud Run).
+- **Web app:** Next.js 15 (App Router, TypeScript, Tailwind CSS) on Node 20+, deployed to Vercel. Runs in current Chrome, Firefox, Safari and Edge; responsive down to 375 px width.
+- **Wallets:** Adena browser extension for visitors and owners in the web app; gnokey CLI for services and scripts.
+
+### 3.5 Design and implementation constraints
+
+- **C-1** Gno is deterministic: no clock beyond block height and time, no randomness, no network calls inside realms.
+- **C-2** A panic aborts the transaction and reverts all its state changes, including any flag the guard tries to set. Persistent responses (trip, fingerprint) must therefore come from a separate transaction.
+- **C-3** Gas: guard overhead per call must stay small; invariants must be O(1) over maintained totals, never loops over all balances.
+- **C-4** Interrealm rules: exported realm functions take `cur realm` and are called with `cross`; the guard must be correct under these semantics.
+- **C-5** Time box: eight build days plus one buffer day before 18 Dec 2026 01:00 UTC.
+- **C-6** Hackathon rules: a live deployment on the Gno.land testnet with the deployment link, a public repo, a genuine Gno component (realm or package), a README, a demo video and a short description. Mockups, slides and undeployed code are not eligible.
+- **C-7 Namespaces.** Custom namespaces are not supported on Onyx. Every package and realm is deployed under the deployer's address: `gno.land/p/<ns>/...` and `gno.land/r/<ns>/...`. The package name in source must match the last path element. Import paths and `gnomod.toml` module paths are generated by `scripts/deploy.sh` from one configured address.
+- **C-8 No malicious code.** The rules disqualify "submitting malicious code". Attack code shall be minimal, labelled "TEST ONLY", and able to target only our own intentionally vulnerable demo and lab realms (FR-D-13).
+- **C-9 Naming.** The project name, domain and branding shall not use a "Gno" prefix or imply an official connection to Gno.land.
+- **C-10 No secrets in the browser.** The web app holds no private keys or API keys. Every transaction it sends is signed by the visitor's own Adena wallet.
+
+### 3.6 Assumptions and dependencies
+
+- **A-1** A calling realm cannot `recover()` a panic raised inside a crossing call it made. This is the foundational assumption and is the first test built (T-01). If false, see Risk R-1.
+- **A-2** Guard rejections can be observed off-chain from failed transactions (error message and/or events) via tx-indexer or RPC.
+- **A-3** Deployed realm source is retrievable via RPC (`vm/qfile`) and MsgRun source via the transaction body.
+- **A-4** Testnet faucet GNOT is enough for deployments, demo transactions and lab visitors.
+- **A-5** An LLM API key is available to the Medic; if not, the Medic falls back to a rule-based template report.
+- **A-6** Onyx state persists across coordinated upgrades (per the networks page), although the rules warn the testnet may be reset at any time.
+- **A-7** Adena supports `onyx-1` (built-in or as a custom network) and exposes `DoContract` for `MsgCall` from a web page.
+- **A-8** `vm/qeval` can call exported read-only registry functions that return strings, so the web app can fetch JSON.
+
+---
+
+## 4. System architecture
+
+The on-chain guard stops the first attack by itself; the off-chain loop turns that revert into a pause, a shared antibody and an autopsy within seconds; Mission Control shows every step as it happens.
+
+```
+                         On-chain · Gno.land Onyx (onyx-1)
+ ┌──────────────┐ 1 attack ┌──────────────────────┐          ┌───────────────────────────┐
+ │ Attacker /   │────────▶ │ Vault A (r/<ns>/...) │          │ Vault B (r/<ns-b>/lendb)  │
+ │ Lab visitor  │          │ p/<ns>/antibody Guard│          │ subscribes to registry    │
+ │ exploit realm│─────5 retry on Vault B────────────────────▶│ rejects with BLOCKED      │
+ │ (allowlisted)│          └──────────▲───────────┘          └────────────┬──────────────┘
+ └──────┬───────┘                     │ 4 Trip()                          │ IsBlocked()
+        │                             │                     ┌─────────────▼──────────────┐
+        │ 2 reverted tx               │          4 Publish  │ r/<ns>/registry            │
+        │                             │     ┌──────────────▶│ antibodies · trips ·       │
+        │                             │     │      6 Autopsy│ autopsies · JSON getters · │
+        │                             │     │     ┌────────▶│ Render() dashboard         │
+        │                             │     │     │         └─────────────▲──────────────┘
+ ───────┼─────────────────────────────┼─────┼─────┼───────────────────────┼──── off-chain ──
+        ▼                             │     │     │                       │ vm/qeval, ws
+ ┌──────────────┐   3   ┌─────────────┴─────┴┐  ┌─┴──────────┐   ┌────────┴──────────────┐
+ │ tx-indexer / │──────▶│ Watcher (Go)       │─▶│ AI Medic   │   │ Mission Control       │
+ │ RPC polling  │       │ parse, trip,       │  │ (Go) + LLM │   │ Next.js on Vercel     │
+ └──────────────┘       │ publish, SSE feed  │  └────────────┘   │ Adena for visitor txs │
+                        └─────────┬──────────┘                   └────────▲──────────────┘
+                                  └──────────── 7 SSE /events ────────────┘
+```
+
+**Sequence.** (1) The attacker (or a lab visitor) calls Vault A; the guard's invariant fails and the transaction reverts. (2) tx-indexer surfaces the reverted transaction with its `ANTIBODY:` error. (3) The watcher parses it. (4) The watcher trips Vault A and publishes an antibody to the registry. (5) The attacker retries on Vault B, whose guard calls `IsBlocked()` and rejects. (6) The Medic reads the attacker's source, asks the LLM for a structured analysis, and attaches the autopsy to the registry. (7) Throughout, the watcher streams each decision to Mission Control, which also reads chain state directly.
+
+| Component | Runs where | Trust needed |
+|---|---|---|
+| `p/<ns>/antibody` guard | Inside each protected realm | None: pure on-chain logic |
+| `r/<ns>/registry` | One shared realm | Reporter keys (scoped, logged, revocable) |
+| Watcher | Off-chain Go service | Holds guardian and reporter key; lab-owner key for lab realms only |
+| AI Medic | Off-chain Go service + LLM API | Output is advisory only, never triggers actions |
+| Mission Control | Next.js on Vercel, visitor's browser | None: reads public chain data; visitors sign their own txs; holds no keys |
+
+---
+
+## 5. Functional requirements: `p/<ns>/antibody` (guard package)
+
+`p/<ns>/antibody` is a stateless package; each adopting realm holds its own `*antibody.Shield` value as realm state. One import and one wrapper per exported function is the whole integration.
+
+### 5.1 Shield lifecycle
+
+| ID | Requirement | Pri |
+|---|---|---|
+| FR-G-01 | The package shall provide `New(opts Options) *Shield` that a realm stores at init, with the realm's owner address and an optional guardian address. | M |
+| FR-G-02 | A Shield shall hold a state machine with three states: Active, Paused, Retired. New Shields start Active. | M |
+| FR-G-03 | Only the owner or guardian shall be able to call `Trip(reason string)`, moving Active to Paused. | M |
+| FR-G-04 | Only the owner shall be able to call `Unpause()`, moving Paused to Active. The guardian shall not unpause. | M |
+| FR-G-05 | The owner shall be able to rotate the guardian with `SetGuardian(addr)`, and transfer ownership with `TransferOwner(addr)`. | S |
+
+### 5.2 Guarding calls
+
+| ID | Requirement | Pri |
+|---|---|---|
+| FR-G-10 | The package shall provide `Guard(fn func())` which, in order: (1) rejects if Paused, (2) rejects if the caller matches an antibody (5.4), (3) runs `fn`, (4) evaluates every registered invariant, (5) updates rolling-window meters, (6) rejects if any check fails. | M |
+| FR-G-11 | A rejection shall `panic` with a structured, machine-parseable message: `ANTIBODY:<code>:<invariant-or-rule-id>:<detail>`, where code is one of PAUSED, BLOCKED, INVARIANT, RATE. | M |
+| FR-G-12 | Before panicking on INVARIANT or RATE, the guard shall attempt to emit a `chain.Emit("AntibodyReject", ...)` event with code, rule id, caller address, calling realm path and block height. Because the panic reverts the transaction, the watcher shall not rely on this event alone (see FR-W-03). | S |
+| FR-G-13 | Read-only functions and `Render()` shall not require the guard. When Paused, `Render()` shall show a pause banner via `shield.Banner()`. | M |
+| FR-G-14 | The guard shall be safe to nest: an inner guarded call inside an outer guarded call of the same realm shall evaluate invariants once, at the outermost exit. | S |
+| FR-G-15 | The guard shall support an allowlist of trusted caller realms (e.g. the realm's own helper realms) exempt from antibody checks but never from invariants. | C |
+
+### 5.3 Invariants and meters
+
+| ID | Requirement | Pri |
+|---|---|---|
+| FR-G-20 | A realm shall register invariants with `shield.Invariant(id string, check func() bool)`. IDs are unique, short slugs shown in rejections, Mission Control and the dashboard. | M |
+| FR-G-21 | Invariants shall be evaluated after `fn` on the post-call state, in registration order, and stop at the first failure. | M |
+| FR-G-22 | The package shall provide `shield.Meter(id string, windowBlocks int64, limit int64)` returning a meter the realm increments with `m.Add(amount)` inside `fn`. If the sum inside the window exceeds `limit`, the guard rejects with RATE. | M |
+| FR-G-23 | Meters shall store per-block buckets so evaluation is O(window buckets), bounded by a configured maximum (default 256). | M |
+| FR-G-24 | The owner shall be able to add, disable or re-enable an invariant or meter at runtime; every change shall be visible in `Render()`. | S |
+| FR-G-25 | The package shall expose `shield.Status()` returning state, invariant list with last result, meters with current usage, trip count and last trip reason. | M |
+| FR-G-26 | The package shall expose `shield.StatusJSON() string`, a JSON encoding of `Status()` that protected realms re-export for Mission Control. | M |
+
+### 5.4 Antibody enforcement (subscription)
+
+| ID | Requirement | Pri |
+|---|---|---|
+| FR-G-30 | A Shield may subscribe to one or more registries with `shield.Subscribe(registryPath string, minSeverity int)`. | M |
+| FR-G-31 | On each guarded call, the Shield shall query each subscribed registry's `IsBlocked(callerAddr, callerRealmPath) (bool, antibodyID)` and reject with BLOCKED on a match. | M |
+| FR-G-32 | The caller identity shall come from `runtime.PreviousRealm()`: its address and, if it is a code realm, its package path. For direct user calls and MsgRun, the user address is used. | M |
+| FR-G-33 | A realm owner shall be able to locally override (ignore) a specific antibody ID to handle false positives without leaving the registry. | S |
+| FR-G-34 | Registry lookups shall be O(1) map reads (AVL tree), so subscription adds constant gas per call. | M |
+
+### 5.5 Breaker adapters
+
+| ID | Requirement | Pri |
+|---|---|---|
+| FR-G-40 | The package shall define a `Breaker` interface (`IsPaused() bool`, `Trip(reason)`) so a realm can delegate pause state to an existing breaker such as Bastion or KilnSwitch. | C |
+| FR-G-41 | The default Breaker shall be the Shield's own state machine. | M |
+
+---
+
+## 6. Functional requirements: `r/<ns>/registry`
+
+The registry is the shared immune memory of Gno.land: one realm that stores antibodies, protected-realm enrolments, trip history and autopsies, serves JSON to Mission Control, and renders the on-chain dashboard.
+
+### 6.1 Enrolment and roles
+
+| ID | Requirement | Pri |
+|---|---|---|
+| FR-R-01 | A realm owner shall enrol a protected realm with `Enroll(cur realm, realmPath, displayName string)`; the registry records owner, path, enrol height, status and a `lab` flag (default false). | M |
+| FR-R-02 | The registry shall keep a set of **reporters** (watcher keys). Only the registry admin may add or remove reporters in v1.1. | M |
+| FR-R-03 | The registry admin role shall be transferable, and the admin shall be able to hand it to a DAO realm address. | S |
+| FR-R-04 | Each enrolled realm owner may choose which reporters they trust for their own realm (per-realm reporter allowlist). | C |
+
+### 6.2 Antibodies
+
+| ID | Requirement | Pri |
+|---|---|---|
+| FR-R-10 | A reporter shall publish an antibody with `Publish(cur realm, callerAddr, callerRealmPath, sourceHash, victimRealm, ruleID, severity, txHash)`, which returns an antibody ID. | M |
+| FR-R-11 | `Publish` shall require evidence: the victim realm must be enrolled, and the reporter must supply the failed transaction hash. | M |
+| FR-R-12 | The registry shall index antibodies by caller address and by caller realm path for O(1) `IsBlocked` lookups. | M |
+| FR-R-13 | `IsBlocked(addr, realmPath) (bool, string)` shall be a public, read-only function callable by any realm. | M |
+| FR-R-14 | Each antibody shall have a severity 1–3, a status (Active, Retired) and an optional expiry block height. Expired antibodies return false from `IsBlocked`. | M |
+| FR-R-15 | The victim realm's owner or the admin shall be able to retire an antibody (false-positive path), with a reason recorded. | M |
+| FR-R-16 | The registry should match **source-structure hashes**: if a newly deployed realm's normalized-AST hash equals an active antibody's, the watcher may publish a linked antibody for the new path without a new attack. | S |
+| FR-R-17 | The registry shall record the publishing reporter for every antibody and keep a per-reporter count of retired (false-positive) antibodies. | S |
+| FR-R-18 | Antibodies whose victim is a lab realm (FR-R-01 `lab` flag) shall always carry an expiry, at most `labMaxExpiry` blocks after creation (default 200), and shall be shown as "sandbox" in every view. | M |
+
+### 6.3 Trips and autopsies
+
+| ID | Requirement | Pri |
+|---|---|---|
+| FR-R-20 | A reporter shall log a trip with `LogTrip(cur realm, victimRealm, ruleID, txHash, height)`; every view lists trips newest first. | M |
+| FR-R-21 | The Medic's key (a reporter) shall attach an autopsy to an antibody with `AttachAutopsy(cur realm, antibodyID, markdown string)`, size-capped (default 8 KB). | M |
+| FR-R-22 | Each autopsy shall be rendered at `/r/<ns>/registry:autopsy/<id>`. | M |
+| FR-R-23 | An autopsy shall be immutable once attached; corrections are appended as dated addenda. | S |
+
+### 6.4 On-chain dashboard (`Render`)
+
+| ID | Requirement | Pri |
+|---|---|---|
+| FR-R-30 | `Render("")` shall show a home page: counts of protected realms, active antibodies, trips in the last 24 h (by block time) and blocked calls; the five latest events; links to sub-pages and to Mission Control. | M |
+| FR-R-31 | `Render("realms")` shall list enrolled realms with status (Active or Paused) and last trip. | M |
+| FR-R-32 | `Render("antibodies")` shall list antibodies with caller, realm path, severity, victim, status, sandbox flag and autopsy link. | M |
+| FR-R-33 | `Render("realm/<path>")` shall show one realm's invariants, meters, trip history and blocked-call count (pulled from the realm's `Status()` where exported). | S |
+| FR-R-34 | The dashboard shall render correctly in gnoweb Markdown with no external assets. | M |
+
+### 6.5 Read APIs for Mission Control
+
+| ID | Requirement | Pri |
+|---|---|---|
+| FR-R-35 | The registry shall export read-only functions returning JSON strings: `StatsJSON()`, `RealmsJSON()`, `ListAntibodiesJSON(page int)`, `GetAntibodyJSON(id)`, `ListTripsJSON(page int)`, `GetAutopsyJSON(id)`. Pages hold at most 50 records. Field names match Section 11.4. | M |
+| FR-R-36 | Every JSON response shall include the block height at which it was computed, so the web app can show data freshness. | M |
+
+---
+
+## 7. Functional requirements: Watcher service
+
+The watcher is a single Go binary that turns a reverted attack into a persistent defence: it sees the guard's rejection, trips the victim, logs the trip and publishes the antibody, all within seconds, and streams each decision to Mission Control.
+
+### 7.1 Ingestion
+
+| ID | Requirement | Pri |
+|---|---|---|
+| FR-W-01 | The watcher shall subscribe to new blocks via tx-indexer GraphQL subscriptions, with RPC polling (`/block`, `/block_results`) as fallback. | M |
+| FR-W-02 | The watcher shall filter transactions that call any enrolled realm (read from the registry at start and refreshed every N blocks). | M |
+| FR-W-03 | The watcher shall detect guard rejections by parsing failed transactions' error logs for the `ANTIBODY:` prefix (FR-G-11). Events (FR-G-12) are used when present. | M |
+| FR-W-04 | The watcher shall extract: victim realm, rejection code, rule ID, signer address, calling realm path (from the message: MsgCall caller path, MsgRun, or nested call info), tx hash and height. | M |
+| FR-W-05 | The watcher shall persist a cursor (last processed height) to disk so restarts neither skip nor double-process blocks. | M |
+
+### 7.2 Decision policy
+
+| ID | Requirement | Pri |
+|---|---|---|
+| FR-W-10 | Codes INVARIANT and RATE shall be treated as attack signals. PAUSED and BLOCKED shall be counted for the dashboard but not re-reported. | M |
+| FR-W-11 | The policy shall be configurable per realm: trip on first signal (demo default), or after K signals within W blocks. | M |
+| FR-W-12 | The watcher shall dry-run (simulate) the failing call against current state before acting, to filter out transient or benign failures, when the RPC supports simulation. | S |
+| FR-W-13 | The watcher shall never publish an antibody against an address on its configured allowlist (realm owners, known integrators). | M |
+
+### 7.3 Response
+
+| ID | Requirement | Pri |
+|---|---|---|
+| FR-W-20 | On an attack signal, the watcher shall in order: (1) call `Trip` on the victim realm, (2) call `LogTrip` on the registry, (3) call `Publish` on the registry, (4) enqueue an autopsy job for the Medic. | M |
+| FR-W-21 | Steps 1–3 shall be sent as separate transactions so a failure in one does not block the others; each shall retry up to 3 times with backoff. | M |
+| FR-W-22 | End-to-end time from the attack block to the trip transaction landing shall be at most 2 blocks under normal testnet conditions (target; measured in T-30). | M |
+| FR-W-23 | The watcher shall sign with a dedicated guardian/reporter key stored in a gnokey keybase, never in source or logs. | M |
+| FR-W-24 | The watcher shall be idempotent: a second signal for an already-paused realm or an already-active antibody shall not create duplicates. | M |
+
+### 7.4 Operations
+
+| ID | Requirement | Pri |
+|---|---|---|
+| FR-W-30 | Configuration shall come from one YAML file: RPC and indexer URLs, chain ID, key names, registry path, per-realm policies, lab settings, allowlist, allowed web origins. | M |
+| FR-W-31 | The watcher shall log each decision as one JSON line (signal, decision, tx hashes) for the demo and debugging. | M |
+| FR-W-32 | The watcher shall expose a `/healthz` HTTP endpoint and a terminal "live feed" mode with coloured lines for the demo video. | S |
+| FR-W-33 | The watcher may post an alert to Telegram or Discord webhooks. | C |
+| FR-W-34 | The watcher may run the source-hash matcher (FR-R-16) on every new `addpkg` transaction. | C |
+| FR-W-35 | The watcher shall expose `GET /events` as a Server-Sent Events stream of the same decision records as FR-W-31 (signal, trip, logtrip, publish, autopsy-queued, autopsy-attached, lab-reset), each with tx hash and height. It shall replay the last 50 events to a new subscriber, send a heartbeat every 15 s, and allow CORS only from configured web origins. The stream is read-only and carries no secrets. | M |
+| FR-W-36 | **Lab reset.** For realms with the `lab` flag, the watcher shall unpause the realm with a separate lab-owner key a configured number of blocks after a trip (default 20). The lab-owner key shall be distinct from the guardian/reporter key and shall own only lab realms. Each reset is logged and streamed. | M |
+| FR-W-37 | The watcher may expose `POST /lab/reset` that triggers FR-W-36 early, rate-limited to one call per 30 s per IP. | C |
+
+---
+
+## 8. Functional requirements: AI Medic
+
+The Medic is the "wow" moment: seconds after an attack, it reads the attacker's actual Gno source from the chain and publishes a plain-English autopsy as an on-chain page.
+
+### 8.1 Evidence collection
+
+| ID | Requirement | Pri |
+|---|---|---|
+| FR-M-01 | The Medic shall consume autopsy jobs from the watcher (local queue or HTTP) containing antibody ID, victim realm, rule ID, tx hash. | M |
+| FR-M-02 | For a calling realm, the Medic shall fetch every source file of that realm via RPC `vm/qfile` (or gnomcp's read tool). | M |
+| FR-M-03 | For a MsgRun attack, the Medic shall extract the embedded Gno source from the transaction body. | M |
+| FR-M-04 | The Medic shall fetch the victim realm's guarded function source and the failing invariant's code so the model sees both sides. | M |
+| FR-M-05 | The Medic should collect the victim's `Status()` before and after (meters, invariant values) as context. | S |
+
+### 8.2 Analysis
+
+| ID | Requirement | Pri |
+|---|---|---|
+| FR-M-10 | The Medic shall prompt an LLM with a fixed, versioned template: attacker source, victim source, violated rule, tx facts. It shall request a strict JSON response. | M |
+| FR-M-11 | The JSON shall contain: `summary` (≤ 2 sentences), `attack_steps` (ordered list), `root_cause` (victim-side weakness), `invariant_that_caught_it`, `would_have_lost` (estimate from victim state, or "unknown"), `suggested_fix` (text plus an optional Gno snippet), `confidence` (low/medium/high). | M |
+| FR-M-12 | The Medic shall validate the JSON schema; on failure it shall retry once, then fall back to a rule-based template using only verified facts. | M |
+| FR-M-13 | The Medic shall never include secrets, private keys or user personal data in prompts or reports. Only public chain data is sent. | M |
+| FR-M-14 | The Medic shall label the report "AI-generated; verify before acting" and show the model name and prompt version. | M |
+| FR-M-15 | The Medic may compute a normalized-AST hash of the attacker source (strip identifiers, comments, whitespace) and return it for FR-R-16. | S |
+| FR-M-16 | The Medic may expose its analysis as an MCP tool so other agents can request autopsies through gnomcp-compatible clients. | C |
+| FR-M-17 | For lab attacks, the Medic shall reuse the autopsy of the first attack with identical source (by source hash) and attach it with a "repeat of autopsy #N" note, to keep lab latency low and LLM cost bounded. | S |
+
+### 8.3 Publication
+
+| ID | Requirement | Pri |
+|---|---|---|
+| FR-M-20 | The Medic shall render the JSON into Markdown (headings, numbered steps, a code block for the fix, and a separate "Verified on-chain facts" section) within the 8 KB cap, and call `AttachAutopsy`. | M |
+| FR-M-21 | Time from job receipt to autopsy on-chain shall be under 60 seconds at the 90th percentile in the demo environment. | M |
+| FR-M-22 | Each autopsy shall link to: the attacker realm source on gnoweb, the failed tx on GnoScan, the victim realm and the antibody record. | M |
+
+---
+
+## 9. Functional requirements: invariant packs and demo kit
+
+### 9.1 Invariant packs (`p/<ns>/antibody/packs/...`)
+
+Each pack is a helper that registers proven invariants on a Shield given pointers to the realm's maintained totals.
+
+| ID | Pack | Invariants | Pri |
+|---|---|---|---|
+| FR-D-01 | `grc20` | Total supply equals tracked sum of balances; supply changes only through mint and burn paths; no balance negative | M |
+| FR-D-02 | `vault` | Assets held (banker balance of realm) ≥ total liabilities (sum of shares × price); share price never decreases outside fee events; withdraw meter per window | M |
+| FR-D-03 | `escrow` | Locked funds ≥ sum of open escrows; a released escrow cannot be released again; payout ≤ deposit | S |
+| FR-D-04 | `amm` | Constant product k never decreases after a swap (excluding fees); reserves match banker balances | C |
+
+Each pack shall ship with tests proving it passes on correct behaviour and fails on at least one seeded bug.
+
+### 9.2 Demo kit
+
+| ID | Requirement | Pri |
+|---|---|---|
+| FR-D-10 | **Vault A** (`r/<ns>/vaulta`): a GNOT deposit vault with a deliberate, realistic bug: the withdraw path updates the share balance after the send, and its rounding lets a crafted sequence withdraw more than deposited. Guarded by the `vault` pack and a withdraw meter. | M |
+| FR-D-11 | **Vault A-unguarded** (`r/<ns>/vaultaunguarded`): the identical code without the Shield, to show the counterfactual drain. It is used only in the recorded demo and is never reachable from the Attack Lab. | M |
+| FR-D-12 | **Vault B** (`r/<ns-b>/lendb`): a different protocol (a simple lending pool) deployed from a second key, so it lives in a different namespace, subscribed to the registry but never attacked directly in the demo. | M |
+| FR-D-13 | **Exploit realm** (`r/<ns>/exploit`): performs the attack sequence against a target path given as an argument, **only if that path is on a hard-coded allowlist** of our own demo and lab realms (Vault A, Vault A-unguarded, Vault B, Lab Vault, Lab Lend). Any other target panics with "TEST ONLY: target not allowlisted". The same code is reused against Vault B. | M |
+| FR-D-14 | **Attack runner** script: a shell or Go script that funds accounts from the faucet, deploys everything (substituting `<ns>` and `<ns-b>`), runs the attack on A-unguarded, then A, then B, with timestamps for the video. | M |
+| FR-D-15 | A **MsgRun variant** of the attack shall exist to prove the Medic reads ephemeral source too. | S |
+| FR-D-16 | Demo and lab realms shall carry a clear "TEST ONLY: intentionally vulnerable" notice in source, `Render()`, Mission Control and the README. | M |
+| FR-D-17 | **Lab realms** (`r/<ns>/labvault`, `r/<ns-b>/lablend`): copies of Vault A and Vault B enrolled with the `lab` flag, owned by the lab-owner key, and used only by the Attack Lab, so lab visitors never disturb the realms used in the recorded demo. | M |
+| FR-D-18 | Every guarded demo and lab realm shall re-export `StatusJSON()` (FR-G-26). | M |
+
+### 9.3 On-chain pages
+
+| ID | Requirement | Pri |
+|---|---|---|
+| FR-D-20 | Every guarded demo realm's `Render()` shall show: state (green Active or red Paused), invariants with last result, meters as `used / limit`, latest trip with link to the autopsy. | M |
+| FR-D-21 | The registry `Render()` dashboard shall be shown in the video as proof that the data lives on-chain; Mission Control is the main screen. | M |
+| FR-D-22 | The README shall include a 15-line "protect your realm" quick-start (import, New, Invariant, Meter, Subscribe, Guard). | M |
+
+---
+
+## 10. Functional requirements: Mission Control (Next.js web app)
+
+Mission Control is the product surface judges and users see. It reads public chain data, listens to the watcher's event stream, and lets visitors sign their own transactions with Adena. It holds no keys and no database.
+
+### 10.1 Architecture and data
+
+| ID | Requirement | Pri |
+|---|---|---|
+| FR-F-01 | The app shall be built with Next.js 15 (App Router), TypeScript in strict mode and Tailwind CSS, in `web/` of the monorepo, and deployed to Vercel. | M |
+| FR-F-02 | A typed client `web/lib/gno.ts` shall wrap RPC queries: `vm/qeval` for the JSON getters (FR-R-35, FR-G-26), `vm/qrender` for raw `Render()` output, `vm/qfile` for source, and block height. Network settings (chain-id, RPC, indexer, registry and realm paths) shall come from environment variables, with one preset per network (gnodev, onyx). | M |
+| FR-F-03 | List and detail pages shall render on the server (React Server Components) with revalidation every 5 s, then refresh on the client when a new block or watcher event arrives. | M |
+| FR-F-04 | A client hook `useLiveFeed()` shall subscribe to the watcher's SSE stream (FR-W-35), reconnect with backoff, and expose events to the UI. | M |
+| FR-F-05 | If the watcher stream is unreachable, the app shall show a "live feed offline" notice and fall back to polling the registry every block; all chain data shall stay correct. | M |
+| FR-F-06 | Shared types in `web/lib/types.ts` shall mirror Section 11.4 exactly; the JSON getters' output is validated with a schema (e.g. zod) before use. | M |
+
+### 10.2 Pages
+
+| ID | Page | Requirement | Pri |
+|---|---|---|---|
+| FR-F-10 | `/` Mission control | Live block height; counters (protected realms, active antibodies, trips 24 h, blocked calls); realm cards with green Active / red Paused state; live feed panel; latest antibodies; link to the on-chain `Render()` dashboard. | M |
+| FR-F-11 | `/realms/[path]` | One realm: state, invariants with last result, meters as used/limit bars, trip history, blocked-call count, link to source on gnoweb. | S |
+| FR-F-12 | `/antibodies` | Table of antibodies: caller, realm path, severity, victim, status, sandbox flag, expiry, autopsy link; filter by status. | M |
+| FR-F-13 | `/autopsy/[id]` | Renders the autopsy Markdown with the "AI-generated" label, model and prompt version, a visually separate "Verified on-chain facts" panel, and links to attacker source, failed tx (GnoScan), victim and antibody. | M |
+| FR-F-14 | `/lab` Attack Lab | See 10.3. | M |
+| FR-F-15 | `/adopt` | The 15-line quick-start with copy buttons, the address-based import path pre-filled, and steps to enrol a realm. | M |
+| FR-F-16 | `/about` | What Antibody is, the four acts, architecture diagram, threat model summary, links to repo, video and on-chain pages. | S |
+
+### 10.3 Attack Lab
+
+| ID | Requirement | Pri |
+|---|---|---|
+| FR-F-20 | The Lab shall detect Adena, prompt the visitor to connect and switch to `onyx-1`, and link to the faucet if the balance is below the amount the attack needs. | M |
+| FR-F-21 | The Lab shall guide the visitor through four steps, each one Adena-signed `MsgCall` from the visitor's own wallet: (1) attack Lab Vault through the exploit realm, (2) watch the revert with its `ANTIBODY:INVARIANT` message, (3) watch the trip and the sandbox antibody arrive on the live feed, (4) retry against Lab Lend and see `ANTIBODY:BLOCKED`, then open the autopsy. | M |
+| FR-F-22 | Every step shall show the transaction hash (linked to GnoScan), the block height and the time elapsed since the attack block. | M |
+| FR-F-23 | The Lab shall show the lab realm's current state; when it is Paused from another visitor's run, it shall show the blocks remaining until reset (FR-W-36) and let the visitor read the latest autopsy meanwhile. | M |
+| FR-F-24 | The Lab shall tell the visitor that their address is blocked on lab realms until the sandbox antibody expires (FR-R-18), and show the expiry height. | M |
+| FR-F-25 | The Lab shall state "TEST ONLY: intentionally vulnerable lab realms" and target only lab realms; it shall never offer the recorded-demo realms or any other path. | M |
+
+### 10.4 Owner actions
+
+| ID | Requirement | Pri |
+|---|---|---|
+| FR-F-30 | When the connected address owns a protected realm, the realm page shall offer Unpause (FR-G-04) as an Adena-signed call. | S |
+| FR-F-31 | When the connected address owns the victim realm, the antibody page shall offer Retire with a reason (FR-R-15) and Ignore locally (FR-G-33). | C |
+| FR-F-32 | `/adopt` may offer an Enroll form (FR-R-01) for a realm the connected address owns. | C |
+
+### 10.5 Quality
+
+| ID | Requirement | Pri |
+|---|---|---|
+| FR-F-40 | Autopsy Markdown and any on-chain text shall be rendered with raw HTML disabled and links restricted to http(s), because autopsies quote attacker-controlled source (TH-14). | M |
+| FR-F-41 | The app shall hold no private keys or API keys; the only secret-free configuration is public endpoints and paths (C-10). | M |
+| FR-F-42 | The app shall work at 375 px width and meet WCAG AA contrast; Active/Paused states shall not rely on colour alone (icon and text label). | M |
+| FR-F-43 | The app's name, logo and domain shall follow C-9. | M |
+
+---
+
+## 11. Data model and interface specification
+
+Signatures below are the target API. Interrealm syntax (`cur realm`, `cross`) follows the current Gno spec and must be checked against the toolchain version on day 1.
+
+### 11.1 Guard package API (`p/<ns>/antibody`)
+
+```go
+package antibody
+
+type State int // Active, Paused, Retired
+
+type Options struct {
+    Owner    address
+    Guardian address
+    Name     string
+}
+
+func New(opts Options) *Shield
+
+func (s *Shield) Guard(fn func())
+func (s *Shield) Invariant(id string, check func() bool)
+func (s *Shield) Meter(id string, windowBlocks, limit int64) *Meter
+func (m *Meter) Add(amount int64)
+func (s *Shield) Subscribe(registryPath string, minSeverity int)
+func (s *Shield) Trip(reason string)        // owner or guardian
+func (s *Shield) Unpause()                  // owner only
+func (s *Shield) SetGuardian(a address)
+func (s *Shield) Ignore(antibodyID string)  // local false-positive override
+func (s *Shield) Status() Status
+func (s *Shield) StatusJSON() string        // for Mission Control
+func (s *Shield) Banner() string            // Markdown for Render()
+```
+
+### 11.2 Adoption example (Vault A)
+
+```go
+package vaulta
+
+import "gno.land/p/<ns>/antibody"
+import "gno.land/p/<ns>/antibody/packs/vault"
+
+var shield = antibody.New(antibody.Options{Owner: owner, Guardian: watcher, Name: "Vault A"})
+var withdrawMeter = shield.Meter("withdraw-10blk", 10, 5_000_000_000) // 5,000 GNOT per 10 blocks
+
+func init() {
+    vault.Register(shield, &totalAssets, &totalShares)
+    shield.Subscribe("gno.land/r/<ns>/registry", 1)
+}
+
+func Withdraw(cur realm, shares int64) {
+    shield.Guard(func() {
+        amount := sharesToAmount(shares)
+        withdrawMeter.Add(amount)
+        // ... existing withdraw logic ...
+    })
+}
+
+func Trip(cur realm, reason string) { shield.Trip(reason) }
+func Unpause(cur realm)             { shield.Unpause() }
+func StatusJSON() string            { return shield.StatusJSON() }
+func Render(path string) string     { return shield.Banner() + renderVault() }
+```
+
+### 11.3 Registry realm API (`r/<ns>/registry`)
+
+| Function | Caller | Effect |
+|---|---|---|
+| `Enroll(cur, realmPath, name)` | realm owner | Adds a protected realm |
+| `SetLab(cur, realmPath, isLab)` | admin | Marks a realm as a lab realm |
+| `AddReporter(cur, addr)` / `RemoveReporter(cur, addr)` | admin | Manages watcher keys |
+| `Publish(cur, callerAddr, callerPath, sourceHash, victim, ruleID, severity, txHash) string` | reporter | Creates an antibody, returns ID |
+| `Retire(cur, antibodyID, reason)` | victim owner or admin | Retires an antibody |
+| `LogTrip(cur, victim, ruleID, txHash, height)` | reporter | Appends trip history |
+| `AttachAutopsy(cur, antibodyID, markdown)` | reporter (Medic) | Stores the autopsy |
+| `IsBlocked(addr, path) (bool, string)` | anyone, read-only | Lookup used by Shields |
+| `GetAntibody(id)`, `ListAntibodies(page)`, `ListTrips(page)` | anyone, read-only | Data for tools |
+| `StatsJSON()`, `RealmsJSON()`, `ListAntibodiesJSON(page)`, `GetAntibodyJSON(id)`, `ListTripsJSON(page)`, `GetAutopsyJSON(id)` | anyone, read-only | Data for Mission Control |
+| `Render(path)` | gnoweb | On-chain dashboard pages |
+
+### 11.4 Registry data model
+
+| Record | Fields | Storage |
+|---|---|---|
+| ProtectedRealm | path, name, owner, enrolledAt, status, lab, lastTripID | avl.Tree keyed by path |
+| Antibody | id, callerAddr, callerPath, sourceHash, victim, ruleID, severity (1–3), status, sandbox, expiresAt, reporter, txHash, createdAt, autopsyID | avl.Tree by id + index trees by callerAddr and callerPath |
+| Trip | id, victim, ruleID, txHash, height, reporter | avl.Tree keyed by zero-padded sequence (newest-first iteration) |
+| Autopsy | id, antibodyID, markdown, model, promptVersion, createdAt, addenda[] | avl.Tree by id |
+| Reporter | addr, addedAt, published, retired | avl.Tree by addr |
+
+JSON getters use the same field names in camelCase and wrap results as `{"height": <int>, "data": ...}`.
+
+### 11.5 Off-chain interfaces
+
+| Interface | Format |
+|---|---|
+| Rejection message | `ANTIBODY:<CODE>:<ruleID>:<detail>` in the panic string |
+| Event (when emitted) | type `AntibodyReject`, attributes `code`, `rule`, `caller`, `callerPath`, `height` |
+| Watcher → Medic job | JSON `{antibodyID, victim, ruleID, txHash, callerPath, msgType}` over local HTTP POST `/jobs` |
+| Medic → LLM | Versioned prompt template; strict JSON response schema (FR-M-11) |
+| Watcher → Mission Control | SSE `GET /events`; each message `{type, realm, ruleID, caller, txHash, height, antibodyID?, autopsyID?, ts}` |
+| Mission Control → chain (read) | RPC `abci_query` paths `vm/qeval`, `vm/qrender`, `vm/qfile`; WebSocket for new blocks |
+| Mission Control → chain (write) | Adena `DoContract` with `MsgCall`, signed by the visitor |
+| Watcher config | YAML (FR-W-30) |
+| Logs | JSON lines on stdout |
+
+---
+
+## 12. Non-functional requirements
+
+| ID | Category | Requirement | Measure |
+|---|---|---|---|
+| NFR-01 | Performance (gas) | Guard overhead per call with 3 invariants, 1 meter and 1 subscription stays small relative to the call itself | Measured in T-40; target ≤ 20% extra gas on the Vault A withdraw |
+| NFR-02 | Performance (latency) | Attack block to victim paused | ≤ 2 blocks (FR-W-22) |
+| NFR-03 | Performance (latency) | Attack block to antibody active in registry | ≤ 3 blocks |
+| NFR-04 | Performance (latency) | Antibody to autopsy on-chain | ≤ 60 s p90 (FR-M-21) |
+| NFR-05 | Correctness | Zero false negatives on the seeded demo exploits; zero false positives across 200 random legitimate calls in the test suite | T-20, T-21 |
+| NFR-06 | Determinism | All on-chain code deterministic; no reliance on wall-clock beyond block height and time | Code review |
+| NFR-07 | Safety | Antibody never moves or freezes user funds; it only rejects calls and pauses | Code review + T-14 |
+| NFR-08 | Availability | If the watcher is down, guards still revert attacks on-chain; only trips and antibodies are delayed; Mission Control still shows chain data | T-33, T-54 |
+| NFR-09 | Usability | Adoption in ≤ 15 lines of code per realm (FR-D-22) | README check |
+| NFR-10 | Usability | Every rejection message is human-readable on gnoweb, in gnokey output and in Mission Control | T-12 |
+| NFR-11 | Maintainability | Package API documented with Go doc comments; each file ≤ 400 lines; packs isolated in sub-packages | Review |
+| NFR-12 | Test coverage | Every Must requirement has at least one automated test (`gno test`, `go test`, or web tests) | Traceability matrix |
+| NFR-13 | Portability | Watcher and Medic build as static binaries for linux/amd64 and darwin/arm64 | CI build |
+| NFR-14 | Transparency | All realm code, prompt templates, watcher policies and web app code are public in the repo | Repo check |
+| NFR-15 | Privacy | Medic sends only public chain data to the LLM; the web app sets no tracking cookies | FR-M-13 review |
+| NFR-16 | Licence | Apache-2.0, matching the Gno ecosystem | LICENSE file |
+| NFR-17 | Web performance | Mission Control home page LCP ≤ 2.5 s on a mid-range laptop over broadband | Lighthouse in T-50 |
+| NFR-18 | Web liveness | A new watcher event appears in Mission Control within 2 s of the watcher logging it | T-51 |
+| NFR-19 | Judge path | A fresh visitor completes the Attack Lab, including faucet funding, in ≤ 3 minutes | T-52 |
+
+---
+
+## 13. Security and threat model of Antibody itself
+
+A security product that can be abused is worse than none. Every threat below has a mitigation and a test.
+
+| ID | Threat | Impact | Mitigation | Test |
+|---|---|---|---|---|
+| TH-01 | Calling realm uses `recover()` to swallow the guard's panic and keep the stolen state | Guard bypassed entirely | Rely on Gno's rule that a panic across a realm boundary aborts the transaction; verify first (A-1). Fallback: guard sets a "tainted" flag checked by every later call in the tx | T-01 |
+| TH-02 | Compromised watcher key publishes antibodies against innocent users (griefing / censorship) | Legit users blocked across all subscribers | Evidence required (failed tx hash, enrolled victim); per-reporter false-positive counter; victim owner or admin can retire; local `Ignore` per realm; antibody expiry; reporter removal by admin | T-15, T-16 |
+| TH-03 | Compromised guardian key trips realms repeatedly (liveness attack) | Protocol downtime | Guardian can only pause, never unpause or move funds; owner can rotate guardian; trips logged publicly | T-14 |
+| TH-04 | Attacker redeploys the same exploit under a new realm path and address | Herd immunity evaded | Source-structure hash match (FR-R-16); invariants still revert on the victim; meters cap damage per window | T-22 |
+| TH-05 | Attacker splits a drain into many small calls under each threshold | Slow drain | Rolling-window meters (FR-G-22) aggregate across calls and callers | T-21 |
+| TH-06 | Malicious invariant code in a realm (e.g. always true) | False sense of security | Invariants are public source; dashboard shows each invariant's code link; packs are reviewed and tested | Review |
+| TH-07 | Registry DoS: flooding with antibodies or autopsies to raise lookup gas | Higher gas for subscribers | Only reporters can write; O(1) indexed lookups; autopsy size cap | T-34 |
+| TH-08 | Prompt injection: attacker writes comments in exploit source telling the LLM to report "benign" | Misleading autopsy | Medic strips comments before analysis; report includes verified on-chain facts separately from model output; "AI-generated" label; model output never triggers actions | T-25 |
+| TH-09 | Registry admin abuse | Central point of trust | Admin role transferable to a DAO (FR-R-03); every admin action logged in `Render()` | Review |
+| TH-10 | Pausing a protocol cascades to integrators (liquidations elsewhere) | Collateral damage | Pause blocks only guarded mutating calls; owner chooses which functions are guarded (e.g. keep repay/withdraw-own open) | Design review |
+| TH-11 | Front-running: attacker lands the full exploit in one transaction before any trip | First attack not stopped by the watcher | By design the on-chain guard, not the watcher, stops the first attack; the watcher only prevents retries | T-20 |
+| TH-12 | The exploit realm is reused against third-party realms, or is judged "malicious code" under the rules | Harm to others; disqualification | Hard-coded target allowlist of our own realms (FR-D-13); "TEST ONLY" labels in source, `Render()`, UI and README (FR-D-16); README section explaining the exploit's purpose and limits | T-55 |
+| TH-13 | Lab abuse: a visitor keeps lab realms paused, or many visitors raise lab antibodies | Lab unusable; registry noise | Lab realms separate from demo realms (FR-D-17); automatic reset (FR-W-36); sandbox antibodies expire (FR-R-18) and are flagged; lab autopsies reuse by source hash (FR-M-17) | T-56 |
+| TH-14 | Stored XSS: attacker-controlled source quoted in an autopsy injects script into Mission Control | Visitor wallet phishing | Markdown rendered with raw HTML disabled and http(s)-only links (FR-F-40); strict Content-Security-Policy; Adena prompts show every call before signing | T-53 |
+| TH-15 | Watcher HTTP endpoints abused | Information leak or forced resets | `/events` is read-only and carries only public data; CORS limited to web origins; `/lab/reset` rate-limited and affects lab realms only | Review |
+| TH-16 | Lab-owner key compromise | Lab realms unpaused or reconfigured | The key owns only lab realms, which hold no real value; it cannot touch demo realms, the registry or the guardian role | Review |
+
+**Trust summary.** On-chain protection (invariants, meters, pause check) is trustless: it needs no watcher. Cross-realm immunity and autopsies depend on reporter keys, which are scoped, logged, revocable and overridable per realm. Mission Control is a read-only view plus visitor-signed calls; it holds no trust.
+
+---
+
+## 14. Verification: test plan and acceptance criteria
+
+Tests run on four levels: `gno test` for realms and packages (filetests where useful), `go test` for watcher and medic, web tests (Vitest for units, Playwright for pages), and an end-to-end script on gnodev and then on Onyx.
+
+### 14.1 Foundational tests (day 1, gate for the whole project)
+
+| ID | Test | Pass condition |
+|---|---|---|
+| T-01 | A malicious realm calls a guarded function inside `defer recover()` and continues | The whole transaction aborts; no state change persists |
+| T-02 | Guard panics after `fn` modified state | All of `fn`'s state changes are reverted |
+| T-03 | Failed tx with `ANTIBODY:` panic is visible to an off-chain reader | Error string retrievable via RPC/indexer with code and rule ID intact |
+| T-04 | Deploy a package and a realm under `gno.land/{p,r}/<ns>/` on Onyx, and import the package from the realm | Both deploy; import resolves; a deploy to a non-address path is rejected |
+| T-05 | Call a JSON-returning read function through `vm/qeval` from Node | JSON string returned intact and parseable |
+
+### 14.2 Package and registry unit tests
+
+| ID | Covers | Pass condition |
+|---|---|---|
+| T-10 | FR-G-02..04 | State transitions follow the matrix; guardian cannot unpause |
+| T-11 | FR-G-10, 21 | Invariant failure rejects with INVARIANT and the right rule ID |
+| T-12 | FR-G-11, NFR-10 | Every rejection code produces the documented message format |
+| T-13 | FR-G-22, 23 | Meter rejects when the window sum exceeds the limit; old buckets expire |
+| T-14 | FR-G-03, TH-03, NFR-07 | Trip never changes balances; only owner unpauses |
+| T-15 | FR-R-10, 11, TH-02 | Non-reporter publish fails; publish without enrolled victim fails |
+| T-16 | FR-R-15, FR-G-33 | Retired or locally ignored antibodies stop blocking |
+| T-17 | FR-R-14, FR-R-18 | Expired antibody returns false from `IsBlocked`; lab antibodies always carry an expiry ≤ `labMaxExpiry` |
+| T-18 | FR-D-01..03 | Each pack passes on correct code and fails on its seeded bug |
+| T-19 | FR-R-35, 36, FR-G-26 | Every JSON getter returns valid JSON matching the schema, with the height field |
+
+### 14.3 Attack scenario tests
+
+| ID | Scenario | Pass condition |
+|---|---|---|
+| T-20 | Exploit vs Vault A-unguarded, then vs Vault A | Unguarded drained; guarded call reverts with INVARIANT, balance unchanged |
+| T-21 | 50 small withdrawals under single-call checks | Meter trips with RATE before cumulative loss exceeds the limit; 200 legit calls pass |
+| T-22 | Same exploit redeployed at a new path | Source-hash antibody blocks it (S requirement) |
+| T-23 | Exploit vs Vault B after antibody published | Rejected with BLOCKED before `fn` runs |
+| T-24 | MsgRun variant | Detected, antibody by address, autopsy contains the MsgRun source |
+| T-25 | Exploit source with prompt-injection comments | Autopsy still names the true root cause; verified facts section correct |
+
+### 14.4 Service and end-to-end tests
+
+| ID | Test | Pass condition |
+|---|---|---|
+| T-30 | Full loop on gnodev | Trip ≤ 2 blocks, antibody ≤ 3 blocks, autopsy ≤ 60 s |
+| T-31 | Watcher restart mid-run | No missed or duplicate actions (cursor) |
+| T-32 | Duplicate signals | Exactly one trip and one antibody (idempotency) |
+| T-33 | Watcher offline during attack | Attack still reverts on-chain |
+| T-34 | 1,000 antibodies in registry | `IsBlocked` gas unchanged within 5% |
+| T-35 | Full loop on Onyx (`onyx-1`) | Same as T-30; recorded for the video |
+| T-40 | Gas benchmark | NFR-01 met; numbers published in README |
+
+### 14.5 Web app and lab tests
+
+| ID | Test | Pass condition |
+|---|---|---|
+| T-50 | Every page renders against gnodev with seeded data (Playwright); Lighthouse on `/` | No errors; data matches registry; LCP ≤ 2.5 s |
+| T-51 | Watcher emits an event | It appears in the live feed within 2 s; reconnects after the stream drops |
+| T-52 | Fresh Adena wallet on Onyx runs the full Attack Lab (manual, timed) | All four steps succeed with tx links; total ≤ 3 minutes including faucet |
+| T-53 | Autopsy containing `<script>`, `<img onerror>` and `javascript:` links | Nothing executes; links neutralised |
+| T-54 | Watcher stopped while the app is open | "Live feed offline" notice; chain data keeps updating by polling |
+| T-55 | Exploit realm called with a non-allowlisted target | Panics with "TEST ONLY: target not allowlisted"; no call is made |
+| T-56 | Lab realm tripped | Unpaused automatically after the configured blocks; sandbox antibody expires on schedule |
+
+### 14.6 Acceptance criteria for submission
+
+- [ ] T-01 to T-05 pass, or the fallback design for TH-01 is implemented and tested
+- [ ] All Must tests pass on gnodev; T-35 and T-52 pass on Onyx
+- [ ] Demo video recorded from a T-35 run, no edits to timings
+- [ ] README quick-start verified by adopting Antibody into Vault B from scratch
+- [ ] Mission Control live on Vercel against Onyx; watcher and Medic reachable from it
+
+---
+
+## 15. Demo script (90-second video)
+
+The video is the product for judges: four acts, one continuous Onyx run, a split screen with the attacker's terminal on the left and Mission Control on the right.
+
+| Time | Act | On screen | Voice-over |
+|---|---|---|---|
+| 0:00–0:10 | Hook | Unguarded Vault A drained to 0 in one command | "This is how most exploits end: drained in one transaction, paused an hour later." |
+| 0:10–0:30 | 1. Block | Same exploit vs guarded Vault A; terminal shows `ANTIBODY:INVARIANT:vault-solvency`; balance unchanged | "With Antibody, the realm checks its own invariants after every call. The attack simply reverts." |
+| 0:30–0:45 | 2. Immunize | Mission Control live feed: signal → Trip → Publish; Vault A card flips to red Paused; new antibody row | "Within two blocks, the watcher pauses Vault A and publishes the attacker's fingerprint to the shared registry." |
+| 0:45–1:00 | 3. Herd immunity | Attacker retargets Vault B, a different team's protocol; rejected with `ANTIBODY:BLOCKED` | "Vault B was never attacked. It is already immune." |
+| 1:00–1:20 | 4. Autopsy | Autopsy page in Mission Control: summary, attack steps, root cause, suggested fix; cut for 3 s to the same autopsy on gnoweb via `Render()` | "On other chains, attack code is bytecode and the post-mortem takes days. On Gno, code is source, so the realm reads its attacker, and the report lives on-chain." |
+| 1:20–1:30 | Close | Attack Lab URL, README quick-start (15 lines), repo URL | "Try the attack yourself. Then protect your realm with one import. Antibody: an immune system for Gno.land." |
+
+**Recording rules.**
+
+- Record a real T-35 run; no edited timings. Show the block height on screen so the latency claim is visible.
+- Pre-fund accounts and pre-deploy realms; the recording starts at the hook.
+- Keep a backup recording from gnodev in case Onyx is congested on recording day.
+- Burn in captions; many judges watch muted.
+
+---
+
+## 16. Delivery plan, milestones and cut lines
+
+The build runs eight days from 9 Dec on two parallel tracks, records the video on 17 Dec, and submits on the evening of 17 Dec, a night ahead of the 18 Dec 01:00 UTC (06:30 IST) deadline. Day 1 is a hard gate: if T-01 to T-05 fail, switch to the matching fallback before writing anything else.
+
+| Phase | Date | Track A: Gno and Go | Track F: Mission Control |
+|---|---|---|---|
+| 0. Gate | 9 Dec | T-01 to T-05; toolchain pinned; `deploy.sh` with namespace substitution; competitor repos (Crucible, Bastion, Cartograph) reviewed | Next.js scaffold; shared types from 11.4; mission-control layout on mock data |
+| 1. Guard | 9–10 Dec | `p/<ns>/antibody` FR-G Must items; T-10 to T-14 | Design system, realm cards, meter bars, block-height ticker |
+| 2. Registry | 11 Dec | `r/<ns>/registry` with `Render()` and JSON getters; T-15 to T-17, T-19 | `lib/gno.ts` RPC client against gnodev |
+| 3. Demo kit | 12 Dec | Packs; Vault A, A-unguarded, Vault B (second key), allowlisted exploit, lab realms; T-18, T-20, T-23, T-55 | `/`, `/antibodies`, `/realms/[path]` on live gnodev data |
+| 4. Watcher | 13–14 Dec | FR-W Must items, SSE `/events`, lab reset; T-30 to T-32, T-56 | Live feed panel and state animations; T-51, T-54 |
+| 5. Medic | 15 Dec | FR-M Must items; T-24, T-25 | `/autopsy/[id]`, `/lab` with Adena, `/adopt`; T-53 |
+| 6. Onyx | 16 Dec | Full Onyx deploy; T-35; T-40 gas numbers in README; services hosted | Vercel deploy against Onyx; T-50, T-52 |
+| 7. Ship | 17 Dec | README, DoraHacks page, submission | Video recorded from Mission Control; submitted |
+
+### Definition of done per milestone
+
+| Milestone | Done when |
+|---|---|
+| Gate (9 Dec) | T-01 to T-05 pass on gnodev and Onyx; toolchain pinned; web scaffold builds |
+| Guard (10 Dec) | FR-G Must items pass T-10 to T-14 |
+| Registry (11 Dec) | FR-R Must items pass T-15 to T-17 and T-19; `Render()` dashboard renders; web client reads JSON getters |
+| Demo kit (12 Dec) | All demo and lab realms deployed on gnodev; T-18, T-20, T-23, T-55 pass; core pages show live data |
+| Watcher (14 Dec) | T-30 latency met for trip and antibody; T-31, T-32, T-51, T-56 pass |
+| Medic (15 Dec) | Autopsy on-chain in ≤ 60 s; T-24, T-25, T-53 pass; Attack Lab works on gnodev |
+| Onyx run (16 Dec) | T-35 and T-52 pass on `onyx-1`; gas numbers (T-40) in README; web app live on Vercel |
+| Ship (17 Dec) | Video, README, DoraHacks page complete; submitted |
+
+### Cut lines, in order, if behind schedule
+
+1. FR-M-15 and FR-R-16 source-structure hash matching (keep address and realm-path antibodies)
+2. FR-D-03 escrow pack and FR-D-04 AMM pack
+3. FR-W-12 simulation before acting, and FR-D-15 MsgRun variant
+4. FR-F-11 and FR-R-33 per-realm detail pages
+5. FR-F-30..32 owner actions in the web app (gnokey commands in the README instead)
+6. LLM analysis itself, replaced by the rule-based autopsy template (FR-M-12 fallback)
+
+**Never cut:** the guard, meters, registry, watcher trip-and-publish, Vault B herd rejection, Mission Control home with the live feed, the Attack Lab, and the four-act video.
+
+---
+
+## 17. Risks and open questions
+
+| ID | Risk | Likelihood | Impact | Mitigation / fallback |
+|---|---|---|---|---|
+| R-1 | A-1 false: callers can recover the guard's panic | Low | Critical | Test T-01 on day 1. Fallback: per-tx taint flag plus guarding at every entry point; reframe demo around meters and pause |
+| R-2 | Failed-tx error strings not exposed by indexer/RPC | Medium | High | Test T-03 day 1. Fallback: watcher simulates recent calls, or the guard writes a rejection counter in a separate non-reverting path if Gno offers one |
+| R-3 | Interrealm API differs from the spec used here | Medium | Medium | Pin toolchain version day 1; adjust signatures; keep the API surface small |
+| R-4 | Testnet congestion or reset near the deadline | Medium | High | Record backup on gnodev; redeploy script is one command (FR-D-14); web app switches network by env preset |
+| R-5 | LLM latency or outage during recording | Medium | Medium | Rule-based fallback report (FR-M-12); pre-warm the model; cache the demo autopsy as a backup |
+| R-6 | Gas overhead too high for real adoption | Low | Medium | O(1) invariants; measure T-40; publish numbers honestly |
+| R-7 | A competitor ships similar runtime defence | Low | Medium | Read Crucible, Bastion, Cartograph repos day 1; lean on herd immunity, autopsy and the Attack Lab, which no listed entry has |
+| R-8 | Judges see "attack tool" rather than defence | Low | High | Exploit is minimal and allowlisted to our own clearly labelled realms; emphasis on defence |
+| R-9 | Scope overrun with 1–2 people, now with a frontend track | High | High | Strict cut lines (Section 16); Must items only until day 6; frontend built against fixed types from day 1 |
+| R-10 | Exploit realm treated as "malicious code" under the rules | Low | Critical | FR-D-13 allowlist, TH-12 labels, README explanation; T-55 |
+| R-11 | Address-namespace paths break imports or the 15-line quick-start | Medium | Medium | T-04 on day 1; `deploy.sh` substitutes `<ns>` in sources and `gnomod.toml`; quick-start shows the real path |
+| R-12 | Adena on `onyx-1` adds friction for judges (network switch, faucet) | Medium | Medium | Guided connect and network switch in the Lab (FR-F-20); faucet link; read-only views work without a wallet; video covers the full loop anyway |
+| R-13 | Watcher/Medic host unreachable from Vercel (CORS, sleep, TLS) | Medium | High | Host on an always-on instance with HTTPS; CORS from config; FR-F-05 polling fallback |
+
+### Open questions
+
+- [x] ~~Exact chain ID, RPC and indexer endpoints~~ Resolved: Onyx `onyx-1`, see 3.4.
+- [x] ~~Prize pool~~ Resolved: US$40,000 paid in GNOT: US$10,000 upfront across 16 projects plus up to US$30,000 in Builder Retention Prizes.
+- [ ] Does gnokey simulate (`-simulate only`) return the panic string for a failing call? Needed for FR-W-12.
+- [ ] Which gnoweb URL serves Onyx realms (needed for links in autopsies and the README)?
+- [ ] Does Adena list `onyx-1` by default, or must the Lab add it as a custom network?
+- [ ] Team size and roles: who owns Gno code, who owns Go services, who owns the web app, who records the video.
+- [ ] Should the registry admin be handed to a multisig before submission for credibility?
+
+---
+
+## 18. Hackathon submission checklist and judging map
+
+### 18.1 Required by the rules
+
+- [ ] Live deployment on the Gno.land testnet (Onyx) with deployment links: registry, Vault A, Vault A-unguarded, Vault B, exploit realm, lab realms (gnoweb and GnoScan links)
+- [ ] Genuine Gno component: `p/<ns>/antibody`, packs, `r/<ns>/registry` and demo realms
+- [ ] Public GitHub repo with Apache-2.0 licence
+- [ ] README: what it is, why it matters, architecture diagram, 15-line quick-start, deployed realm links, Mission Control URL, how to run watcher, medic and web app, test instructions, gas numbers, and a "TEST ONLY exploit" section
+- [ ] Demo video (≤ 2 min, target 90 s) uploaded and linked
+- [ ] Short project description on DoraHacks (use the one-line pitch from Section 2)
+- [ ] Project name and branding without a "Gno" prefix (C-9)
+- [ ] Submitted before 18 Dec 2026 01:00 UTC / 06:30 IST (aim for 17 Dec evening)
+
+### 18.2 How Antibody maps to the official judging criteria
+
+| Criterion (weight) | Evidence in Antibody |
+|---|---|
+| Technical quality (40%) | Runtime invariants, rolling meters, cross-realm subscription, off-chain response loop with measured latency, LLM analysis with schema validation, full test suite and gas benchmarks; everything works as described on Onyx |
+| User appeal (20%) | Mission Control with a live feed; the Attack Lab, where judges run the attack from their own wallet and watch it fail; one-import adoption |
+| Creativity (20%) | No listed submission combines runtime enforcement, herd immunity and source-level autopsy; the autopsy exists only because Gno puts source on-chain |
+| Docs and demo (20%) | Four-act split-screen video with visible block heights; README with quick-start, architecture, deployment links and gas numbers |
+
+### 18.3 DoraHacks page assets
+
+- [ ] Cover image: Mission Control with a red "Paused" Vault A and a fresh antibody row
+- [ ] Tags: Smart Contracts, AI, DeFi, Security, Gno.land
+- [ ] Links: repo, video, Mission Control, Attack Lab, registry on gnoweb, one autopsy page
+
+### 18.4 After submission: Builder Retention Prize
+
+Winners can earn up to the upfront prize again at month 3 and up to twice it at month 6. Judges review mainnet liveness, active development (at least one release or mainnet deployment per month), unique users (50 by month 3, 100 by month 6), transactions directly calling the project's realms (500 / 1,500), monthly active addresses (20 / 50), adoption (at least one other project imports or uses it), community size (200 / 500) and activity (two public updates per month). Team-funded wallets do not count.
+
+| Item | Plan |
+|---|---|
+| Mainnet | Deploy package, registry and a public lab to `gnoland-1` in January 2027 (no faucet: budget GNOT from the prize) |
+| Adoption | Integrate Antibody into at least one outside protocol; the import-based design counts directly toward "imports or uses it" |
+| Usage | Public Attack Lab and an Enroll flow generate visitor-signed calls to our realms; watcher and Medic calls do not count and are excluded from our reporting |
+| Cadence | Monthly release; two public updates per month |
+
+---
+
+## Appendix A. Traceability matrix
+
+| Demo act / goal | Requirements | Tests |
+|---|---|---|
+| Hook: unguarded drain | FR-D-10, FR-D-11, FR-D-13, FR-D-14 | T-20 |
+| Act 1: Block | FR-G-10, FR-G-11, FR-G-20, FR-G-21, FR-G-22, FR-D-02 | T-01, T-02, T-11, T-13, T-20, T-21 |
+| Act 2: Immunize | FR-W-01..05, FR-W-10, FR-W-20..24, FR-W-35, FR-G-03, FR-R-10..14, FR-R-20, FR-F-04, FR-F-10 | T-03, T-15, T-30, T-31, T-32, T-51 |
+| Act 3: Herd immunity | FR-G-30..34, FR-R-13, FR-D-12 | T-23, T-34 |
+| Act 4: Autopsy | FR-M-01..04, FR-M-10..14, FR-M-20..22, FR-R-21, FR-R-22, FR-F-13, FR-F-40 | T-24, T-25, T-30, T-53 |
+| Mission Control | FR-F-01..06, FR-F-10..16, FR-R-35, FR-R-36, FR-G-26 | T-05, T-19, T-50, T-51, T-54 |
+| Attack Lab | FR-F-20..25, FR-D-17, FR-R-18, FR-W-36, FR-M-17 | T-17, T-52, T-56 |
+| On-chain dashboard | FR-R-30..34, FR-D-20, FR-D-21, FR-G-25 | T-35 (visual) |
+| Adoption in 15 lines | FR-D-22, FR-F-15, NFR-09, C-7 | T-04, README check |
+| Rules compliance | C-6..C-10, FR-D-13, FR-D-16 | T-04, T-55 |
+| Safety of Antibody itself | TH-01..TH-16, NFR-07 | T-01, T-14..T-17, T-22, T-25, T-33, T-53, T-55, T-56 |
+| Performance | NFR-01..04, NFR-17..19 | T-30, T-35, T-40, T-50..T-52 |
+
+## Appendix B. Repository layout
+
+```
+antibody/
+  gno/                              # paths shown with <ns>; deploy.sh substitutes the address
+    p/<ns>/antibody/                # Shield, Guard, Meter, Status, StatusJSON, Banner
+    p/<ns>/antibody/packs/grc20/
+    p/<ns>/antibody/packs/vault/
+    p/<ns>/antibody/packs/escrow/
+    r/<ns>/registry/                # registry realm + JSON getters + Render dashboard
+    r/<ns>/vaulta/                  # guarded, intentionally vulnerable
+    r/<ns>/vaultaunguarded/
+    r/<ns>/exploit/                 # attack realm (TEST ONLY, allowlisted targets)
+    r/<ns>/labvault/                # Attack Lab copy of Vault A
+    r/<ns-b>/lendb/                 # Vault B, other team, subscriber
+    r/<ns-b>/lablend/               # Attack Lab copy of Vault B
+  watcher/                          # Go: ingest, policy, respond, SSE /events, lab reset
+  medic/                            # Go: evidence, LLM, publish
+  web/                              # Next.js 15 Mission Control
+    app/                            # /, /realms/[path], /antibodies, /autopsy/[id], /lab, /adopt, /about
+    components/
+    lib/gno.ts  lib/types.ts  lib/adena.ts  lib/useLiveFeed.ts
+  scripts/
+    deploy.sh                       # one-command deploy to gnodev or Onyx, namespace substitution
+    attack.sh                       # scripted demo run with timestamps
+  docs/
+    SRS.md  ARCHITECTURE.md  GAS.md
+  README.md  LICENSE
+```
+
+## Appendix C. Day-1 gate findings (9 Dec 2026)
+
+Toolchain pinned to **gno v1.8.1-rc.1** (commit 296f29a), the version Onyx runs (`misc/deployments/onyx.gno.land/UPGRADES.md`). Gate realm: `gno/r/<ns>/gatevictim`.
+
+| Test | Result | Evidence |
+|---|---|---|
+| T-01 recover bypass | **PASS** | Filetest: a calling realm's `defer recover()` never runs; the cross-realm panic aborts the program. Matches the interrealm spec ("when a panic crosses a realm boundary … the Machine aborts"). |
+| T-02 state revert | **PASS** (gnodev) | `Bump(true)` increments then panics; the tx lands at height 3 failed and `Count()` stays 0. |
+| T-03 error visible off-chain | **PASS** (gnodev) | `/tx?hash=` and `/block_results` return `ResponseBase.Error` (`/abci.StringError`) whose text holds `ANTIBODY:INVARIANT:gate-solvency:...` intact. Onyx indexer check still to do. |
+| T-04 address-namespace deploy on Onyx | Pending | Needs a funded Onyx key (faucet). |
+| T-05 JSON via `vm/qeval` | Pending | Checked when the registry lands; `qeval` returns Gno-formatted values (`("..." string)`), which the web client unquotes. |
+
+### Findings that change requirements
+
+1. **Failing transactions are not broadcast by default.** `gnokey maketx ... -broadcast` simulates first and does not send a tx whose simulation fails; it lands on-chain only with `-simulate skip`. Wallets that simulate (likely Adena) behave the same. Consequence: an attacker who simulates is still stopped by the guard (Act 1 holds), but leaves no on-chain signal, so the watcher cannot immunize others from that attempt. **New risk R-14.** Mitigations:
+   - Demo runner and exploit scripts broadcast with `-simulate skip` (a blind or automated attacker).
+   - Attack Lab: check on day 5 whether Adena broadcasts a failing `DoContract`; if not, the Lab sends the attack as a tx built by the page and broadcast via Adena's sign-only path plus RPC `broadcast_tx_commit`, or the Lab explains the simulate-blocked case and the watcher-side immunization is shown from the scripted attacker.
+   - README states the limit honestly: herd immunity triggers on landed attacks; simulated-and-abandoned attacks are stopped but not fingerprinted.
+2. **Cross-call syntax changed.** Crossing calls are `fn(cross(cur), ...)` from a function that receives `cur realm` (filetest `main(cur realm)`), not `fn(cross, ...)`. All code samples in Sections 10–11 are read with this syntax.
+3. **Guard API takes `cur`.** A `/p/` package cannot see its caller except through the realm value. API becomes `shield.Guard(cur, fn)`, `shield.Trip(cur, reason)`, `shield.Unpause(cur)`, `shield.SetGuardian(cur, a)`, `shield.Ignore(cur, id)`; identity comes from `cur.Previous()` (never `IsCurrent()`, never `chain/runtime/unsafe`), per the repo's security guidance.
+4. **Subscription takes a function, not a path.** A `/p/` package cannot call a realm by string path. FR-G-30 becomes `shield.Subscribe(name string, isBlocked func(address, string) (bool, string), minSeverity int)`, with the adopting realm passing `registry.IsBlocked`. Adoption still fits in 15 lines (one extra import).
+5. **MsgRun is restricted on Onyx.** `vm:p:run_submitters` = one GovDAO address, so nobody else can send MsgRun there. FR-D-15, FR-M-03 and T-24 move to **gnodev only**; the cut list already places them low.
+6. **Deploys go live after an approver.** Onyx runs `code_submission_policy = inert`: `addpkg` stores the package inert until the gpao oracle type-checks it and sends `MsgEnablePackage` (seconds). `deploy.sh` must poll `vm/qpkgmeta_json` until `"status":"live"` before deploying dependants. gpao checks types only, not behaviour.
+7. **Workspace.** `gno/gnowork.toml` lets local imports resolve for `gno test` and gnodev.
