@@ -1,0 +1,4 @@
+# Deploy order: <key-role> <path under gno/ with <ns>/<ns-b> placeholders>
+# key-role: ns | nsb | lab. Dependencies must come before dependants.
+ns p/<ns>/gatepkg
+ns r/<ns>/gatevictim

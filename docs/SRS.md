@@ -855,7 +855,7 @@ The build runs eight days from 9 Dec on two parallel tracks, records the video o
 - [x] ~~Exact chain ID, RPC and indexer endpoints~~ Resolved: Onyx `onyx-1`, see 3.4.
 - [x] ~~Prize pool~~ Resolved: US$40,000 paid in GNOT: US$10,000 upfront across 16 projects plus up to US$30,000 in Builder Retention Prizes.
 - [ ] Does gnokey simulate (`-simulate only`) return the panic string for a failing call? Needed for FR-W-12.
-- [ ] Which gnoweb URL serves Onyx realms (needed for links in autopsies and the README)?
+- [x] ~~Which gnoweb URL serves Onyx realms~~ Resolved: `https://onyx.testnets.gno.land` (verified 9 Dec; used by Crucible, Cartograph, KilnSwitch).
 - [ ] Does Adena list `onyx-1` by default, or must the Lab add it as a custom network?
 - [ ] Team size and roles: who owns Gno code, who owns Go services, who owns the web app, who records the video.
 - [ ] Should the registry admin be handed to a multisig before submission for credibility?
@@ -959,8 +959,8 @@ Toolchain pinned to **gno v1.8.1-rc.1** (commit 296f29a), the version Onyx runs 
 | T-01 recover bypass | **PASS** | Filetest: a calling realm's `defer recover()` never runs; the cross-realm panic aborts the program. Matches the interrealm spec ("when a panic crosses a realm boundary … the Machine aborts"). |
 | T-02 state revert | **PASS** (gnodev) | `Bump(true)` increments then panics; the tx lands at height 3 failed and `Count()` stays 0. |
 | T-03 error visible off-chain | **PASS** (gnodev) | `/tx?hash=` and `/block_results` return `ResponseBase.Error` (`/abci.StringError`) whose text holds `ANTIBODY:INVARIANT:gate-solvency:...` intact. Onyx indexer check still to do. |
-| T-04 address-namespace deploy on Onyx | Pending | Needs a funded Onyx key (faucet). |
-| T-05 JSON via `vm/qeval` | Pending | Checked when the registry lands; `qeval` returns Gno-formatted values (`("..." string)`), which the web client unquotes. |
+| T-04 address-namespace deploy on Onyx | **PASS** (gnodev, import half); Onyx pending | `p/<ns>/gatepkg` and `r/<ns>/gatevictim` (which imports it) deploy via `deploy.sh`. gnodev does not enforce namespaces, so the rejection half and the Onyx deploy wait for faucet funds (`scripts/gate.sh onyx`). |
+| T-05 JSON via `vm/qeval` | **PASS** (gnodev); Onyx pending | `gatevictim.InfoJSON()` read from Node (`scripts/gate/t05-qeval.mjs`) and through `web/lib/gno.ts` (`lib/gno.live.test.ts`): the `{"height","data"}` envelope with an embedded quoted string survives intact. `qeval` returns Go-quoted `("..." string)`, which can carry `\x`, `\a`, `\v`, `\U` escapes JSON.parse rejects; `unquoteGo` decodes them. |
 
 ### Findings that change requirements
 
@@ -974,3 +974,28 @@ Toolchain pinned to **gno v1.8.1-rc.1** (commit 296f29a), the version Onyx runs 
 5. **MsgRun is restricted on Onyx.** `vm:p:run_submitters` = one GovDAO address, so nobody else can send MsgRun there. FR-D-15, FR-M-03 and T-24 move to **gnodev only**; the cut list already places them low.
 6. **Deploys go live after an approver.** Onyx runs `code_submission_policy = inert`: `addpkg` stores the package inert until the gpao oracle type-checks it and sends `MsgEnablePackage` (seconds). `deploy.sh` must poll `vm/qpkgmeta_json` until `"status":"live"` before deploying dependants. gpao checks types only, not behaviour.
 7. **Workspace.** `gno/gnowork.toml` lets local imports resolve for `gno test` and gnodev.
+
+### C.2 Day 0 delivered (9 Dec 2026, rebuilt from scratch)
+
+| Item | Where | State |
+|---|---|---|
+| Gate T-01..T-03 re-run on a fresh gnodev | `scripts/gate.sh gnodev` | PASS |
+| Gate T-04 (import half), T-05 | `scripts/gate.sh gnodev` | PASS on gnodev; Onyx run blocked on faucet funding |
+| Toolchain pinned | `vendor-tools/gno` at 296f29a (tags v1.8.1-rc.1 and v1.8.1); binaries in `~/go/bin` | Done |
+| `deploy.sh` with namespace substitution | `scripts/deploy.sh <network> [filter]`, `scripts/packages.txt`, `config/networks/*.env` | Done; idempotent (skips live packages); polls `vm/qpkgmeta_json` until `live` when `WAIT_LIVE=1` (Onyx) |
+| Keys | `.keys/` gnokey home (gitignored) | Dev keys `dev-ns/nsb/watcher/lab` from the public gnodev test1 seed (indexes 0..3). Onyx keys `onyx-ns/nsb/watcher/lab` are random; mnemonics in `.keys/onyx-mnemonics.txt` (0600) |
+| Competitor review | `docs/competitors.md` | Done (Crucible, Cartograph, KilnSwitch; Bastion not found) |
+| Next.js 15 scaffold, strict TS, Tailwind v4 | `web/` | Builds; lint and typecheck clean |
+| Shared types from 11.4 | `web/lib/types.ts` (zod) | Done |
+| RPC client | `web/lib/gno.ts` (`qeval`, `json`, `render`, `file`, `height`) | Done; live-tested on gnodev |
+| Mission control layout on mock data | `web/app/page.tsx`, `web/lib/mock.ts` | Done; mock data validated by the real schemas |
+
+**Decisions taken on Day 0** (binding for later phases):
+
+1. **Canonical source addresses.** Source under `gno/` uses the dev addresses (`<ns>` = `g1jg8m…sqf5`, `<ns-b>` = `g1kcdd…992f`, watcher `g1d598…mypg`, lab owner `g1w4qq…nfem`) so `gno test` and gnodev run unchanged. `deploy.sh` copies to `build/<network>/` and rewrites all four to the network's key addresses; filetests and `_test.gno` files are not deployed.
+2. **Enum strings are lowercase** in JSON: realm status `active|paused|retired`, antibody status `active|retired`, invariant `lastResult` `pass|fail|unchecked`.
+3. **`StatsJSON` data** = `{protectedRealms, activeAntibodies, trips24h, blockedCalls}`. **List getters** return `{page, total, items[≤50]}` inside the envelope. Empty optional strings are `""`, never `null`; `expiresAt` is `0` when there is no expiry.
+4. **Shield `StatusJSON`** = `{name, state, invariants[{id, enabled, lastResult}], meters[{id, enabled, windowBlocks, limit, used}], tripCount, lastTripReason}`.
+5. **gnodev does not enforce namespaces**, so namespace rejection is tested only on Onyx.
+6. **Onyx gas** defaults to `GAS_FEE=10000000ugnot`, `GAS_WANTED=50000000` in `config/networks/onyx.env`; adjust after the first real deploy.
+

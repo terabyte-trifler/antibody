@@ -1,0 +1,35 @@
+@import "tailwindcss";
+
+/* Mission Control palette. Text pairs meet WCAG AA on --panel and --bg. */
+:root {
+  --bg: #0b0f14;
+  --panel: #121821;
+  --panel-2: #18202b;
+  --line: #243041;
+  --fg: #e6edf3;
+  --muted: #9aa7b4;
+  --ok: #3fb950;
+  --bad: #ff6b61;
+  --warn: #e3b341;
+  --accent: #58c4dc;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-panel: var(--panel);
+  --color-panel-2: var(--panel-2);
+  --color-line: var(--line);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-ok: var(--ok);
+  --color-bad: var(--bad);
+  --color-warn: var(--warn);
+  --color-accent: var(--accent);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+body {
+  background: var(--bg);
+  color: var(--fg);
+}
