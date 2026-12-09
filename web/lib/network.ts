@@ -43,7 +43,7 @@ const presets: Record<NetworkName, Network> = {
     name: "onyx",
     chainId: "onyx-1",
     rpc: "https://rpc.onyx.testnets.gno.land:443",
-    indexer: "https://indexer.onyx.testnets.gno.land/graphql",
+    indexer: "https://indexer.onyx.testnets.gno.land/graphql/query",
     gnoweb: "https://onyx.testnets.gno.land",
     explorerTx: (h) => `https://gnoscan.io/transactions/details?txhash=${encodeURIComponent(h)}&chainId=onyx-1`,
     watcherUrl: "",

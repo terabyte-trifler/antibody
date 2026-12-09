@@ -958,9 +958,9 @@ Toolchain pinned to **gno v1.8.1-rc.1** (commit 296f29a), the version Onyx runs 
 |---|---|---|
 | T-01 recover bypass | **PASS** | Filetest: a calling realm's `defer recover()` never runs; the cross-realm panic aborts the program. Matches the interrealm spec ("when a panic crosses a realm boundary … the Machine aborts"). |
 | T-02 state revert | **PASS** (gnodev) | `Bump(true)` increments then panics; the tx lands at height 3 failed and `Count()` stays 0. |
-| T-03 error visible off-chain | **PASS** (gnodev) | `/tx?hash=` and `/block_results` return `ResponseBase.Error` (`/abci.StringError`) whose text holds `ANTIBODY:INVARIANT:gate-solvency:...` intact. Onyx indexer check still to do. |
-| T-04 address-namespace deploy on Onyx | **PASS** (gnodev, import half); Onyx pending | `p/<ns>/gatepkg` and `r/<ns>/gatevictim` (which imports it) deploy via `deploy.sh`. gnodev does not enforce namespaces, so the rejection half and the Onyx deploy wait for faucet funds (`scripts/gate.sh onyx`). |
-| T-05 JSON via `vm/qeval` | **PASS** (gnodev); Onyx pending | `gatevictim.InfoJSON()` read from Node (`scripts/gate/t05-qeval.mjs`) and through `web/lib/gno.ts` (`lib/gno.live.test.ts`): the `{"height","data"}` envelope with an embedded quoted string survives intact. `qeval` returns Go-quoted `("..." string)`, which can carry `\x`, `\a`, `\v`, `\U` escapes JSON.parse rejects; `unquoteGo` decodes them. |
+| T-03 error visible off-chain | **PASS** (gnodev + Onyx) | gnodev: `/tx` and `/block_results` carry the string. Onyx: failed tx `BlIgc/YpIJs206c0XlrxInnAXWsXIfcPawhnpdP83YI=` at h=1735162 shows it via RPC `/tx` and via the indexer (`getTransactions` → `success:false`, `response.error` = `ANTIBODY:INVARIANT:gate-solvency:count=1`). The indexer endpoint is `/graphql/query`; `/graphql` is the playground. |
+| T-04 address-namespace deploy on Onyx | **PASS** (Onyx) | `p/<ns>/gatepkg` (h=1735138, tx `ic8BrhFP…ZQg=`) and `r/<ns>/gatevictim` importing it (h=1735149, tx `Qtl7Gx6V…Tz80=`) deployed by `deploy.sh`; each went inert→live in about 35–50 s. addpkg to `gno.land/r/antibodygate/notmine` was rejected with `unauthorized user`. |
+| T-05 JSON via `vm/qeval` | **PASS** (gnodev + Onyx) | `gatevictim.InfoJSON()` read from Node (`scripts/gate/t05-qeval.mjs`) and through `web/lib/gno.ts`: the envelope with an embedded quoted string survives intact (Onyx h=1735163). `qeval` returns Go-quoted `("..." string)`, which can carry `\x`, `\a`, `\v`, `\U` escapes that JSON.parse rejects; `unquoteGo` decodes them. |
 
 ### Findings that change requirements
 
@@ -980,7 +980,7 @@ Toolchain pinned to **gno v1.8.1-rc.1** (commit 296f29a), the version Onyx runs 
 | Item | Where | State |
 |---|---|---|
 | Gate T-01..T-03 re-run on a fresh gnodev | `scripts/gate.sh gnodev` | PASS |
-| Gate T-04 (import half), T-05 | `scripts/gate.sh gnodev` | PASS on gnodev; Onyx run blocked on faucet funding |
+| Gate T-01..T-05 on Onyx | `scripts/gate.sh onyx` | **PASS** (9 Dec, 18:34 IST). The day-1 gate is closed |
 | Toolchain pinned | `vendor-tools/gno` at 296f29a (tags v1.8.1-rc.1 and v1.8.1); binaries in `~/go/bin` | Done |
 | `deploy.sh` with namespace substitution | `scripts/deploy.sh <network> [filter]`, `scripts/packages.txt`, `config/networks/*.env` | Done; idempotent (skips live packages); polls `vm/qpkgmeta_json` until `live` when `WAIT_LIVE=1` (Onyx) |
 | Keys | `.keys/` gnokey home (gitignored) | Dev keys `dev-ns/nsb/watcher/lab` from the public gnodev test1 seed (indexes 0..3). Onyx keys `onyx-ns/nsb/watcher/lab` are random; mnemonics in `.keys/onyx-mnemonics.txt` (0600) |
@@ -997,5 +997,7 @@ Toolchain pinned to **gno v1.8.1-rc.1** (commit 296f29a), the version Onyx runs 
 3. **`StatsJSON` data** = `{protectedRealms, activeAntibodies, trips24h, blockedCalls}`. **List getters** return `{page, total, items[≤50]}` inside the envelope. Empty optional strings are `""`, never `null`; `expiresAt` is `0` when there is no expiry.
 4. **Shield `StatusJSON`** = `{name, state, invariants[{id, enabled, lastResult}], meters[{id, enabled, windowBlocks, limit, used}], tripCount, lastTripReason}`.
 5. **gnodev does not enforce namespaces**, so namespace rejection is tested only on Onyx.
-6. **Onyx gas** defaults to `GAS_FEE=10000000ugnot`, `GAS_WANTED=50000000` in `config/networks/onyx.env`; adjust after the first real deploy.
+6. **Onyx gas.** Gas price is 1 ugnot per 1,000 gas (`auth/gasprice`); `GAS_FEE=100000ugnot` with `GAS_WANTED=50000000` clears it twice over (0.1 GNOT per tx). Gate deploys used about 3.3–3.7 M gas. Storage costs 100 ugnot per byte.
+7. **Funding.** One faucet run funds `onyx-ns` (300 GNOT received); `scripts/fund.sh onyx <ugnot>` splits it to the other keys (45 GNOT each on 9 Dec).
+8. **Inert deploys take 35–50 s to go live** on Onyx. A full deploy of about 12 packages will take about 10 minutes, which matters for R-4 (testnet reset near the deadline).
 
