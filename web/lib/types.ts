@@ -90,7 +90,7 @@ export type Stats = z.infer<typeof Stats>;
 export const page = <T extends z.ZodTypeAny>(item: T) =>
   z.object({ page: z.number().int().nonnegative(), total: z.number().int().nonnegative(), items: z.array(item).max(50) });
 
-/** Shield.StatusJSON() payload (FR-G-25, FR-G-26), re-exported by every guarded realm. */
+/** Shield.StatusJSON() data (FR-G-25, FR-G-26), inside the usual {height, data} envelope. */
 export const InvariantStatus = z.object({
   id: z.string(),
   enabled: z.boolean(),
@@ -106,10 +106,13 @@ export const MeterStatus = z.object({
 export const ShieldStatus = z.object({
   name: z.string(),
   state: RealmStatus,
+  owner: bech32,
+  guardian: z.union([bech32, z.literal("")]),
   invariants: z.array(InvariantStatus),
   meters: z.array(MeterStatus),
   tripCount: z.number().int().nonnegative(),
   lastTripReason: z.string(),
+  lastTripHeight: height, // 0 = never tripped
 });
 export type ShieldStatus = z.infer<typeof ShieldStatus>;
 

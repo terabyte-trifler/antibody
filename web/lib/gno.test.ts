@@ -15,6 +15,11 @@ describe("unquoteGnoString", () => {
     expect(unquoteGo(String.raw`"a\x41\a\vé\U0001F600\101"`)).toBe("aA\x07\vé😀A");
   });
 
+  it("decodes \\u escapes (backslash built at runtime so no tool can pre-decode it)", () => {
+    const bs = String.fromCharCode(92);
+    expect(unquoteGo(`"${bs}u00e9${bs}u0041"`)).toBe("\u00e9A");
+  });
+
   it("decodes \\x-escaped UTF-8 bytes", () => {
     expect(unquoteGo(String.raw`"\xc3\xa9"`)).toBe("é");
   });

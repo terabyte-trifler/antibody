@@ -1,3 +1,4 @@
+import { BlockTicker } from "@/components/block-ticker";
 import { LiveFeed } from "@/components/live-feed";
 import { RealmCard } from "@/components/realm-card";
 import { Panel, Tag } from "@/components/ui";
@@ -29,8 +30,7 @@ export default async function MissionControl() {
         <div className="flex items-center gap-2 font-mono text-sm">
           {d.isMock && <Tag tone="warn">Mock data</Tag>}
           <Tag tone="accent">{d.network.chainId}</Tag>
-          <span className="text-muted">block</span>
-          <span className="tabular-nums">#{d.height.toLocaleString("en-US")}</span>
+          <BlockTicker rpc={d.network.rpc} initial={d.height} />
         </div>
       </div>
 

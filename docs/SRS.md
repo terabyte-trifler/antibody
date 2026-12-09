@@ -537,7 +537,7 @@ Mission Control is the product surface judges and users see. It reads public cha
 
 ## 11. Data model and interface specification
 
-Signatures below are the target API. Interrealm syntax (`cur realm`, `cross`) follows the current Gno spec and must be checked against the toolchain version on day 1.
+Signatures below are the target API. Interrealm syntax (`cur realm`, `cross`) follows the current Gno spec and must be checked against the toolchain version on day 1. **Superseded in part by Appendix C.3:** every Shield method that needs the caller takes `(_ int, rlm realm, ...)`, and `BlockCheck` takes `minSeverity`.
 
 ### 11.1 Guard package API (`p/<ns>/antibody`)
 
@@ -1000,4 +1000,37 @@ Toolchain pinned to **gno v1.8.1-rc.1** (commit 296f29a), the version Onyx runs 
 6. **Onyx gas.** Gas price is 1 ugnot per 1,000 gas (`auth/gasprice`); `GAS_FEE=100000ugnot` with `GAS_WANTED=50000000` clears it twice over (0.1 GNOT per tx). Gate deploys used about 3.3–3.7 M gas. Storage costs 100 ugnot per byte.
 7. **Funding.** One faucet run funds `onyx-ns` (300 GNOT received); `scripts/fund.sh onyx <ugnot>` splits it to the other keys (45 GNOT each on 9 Dec).
 8. **Inert deploys take 35–50 s to go live** on Onyx. A full deploy of about 12 packages will take about 10 minutes, which matters for R-4 (testnet reset near the deadline).
+
+### C.3 Phase 1 delivered: guard package (9 Dec 2026)
+
+`gno.land/p/<ns>/antibody` (+ `antibody/jsonw`), 4 files of 120–240 lines (NFR-11).
+
+| Requirement | State | Test |
+|---|---|---|
+| FR-G-01..05 lifecycle, owner/guardian, rotate, transfer | Done | T-10 unit + on-chain |
+| FR-G-10, 11 Guard order and `ANTIBODY:<CODE>:<rule>:<detail>` | Done | T-11, T-12 |
+| FR-G-13 `Banner()` (+ `StatusMarkdown()` for FR-D-20) | Done | unit + on-chain Render |
+| FR-G-14 nesting (S) | Done; depth restored by defer even if fn panics | unit |
+| FR-G-20..24 invariants and meters, runtime enable/disable | Done; meters saturate instead of overflowing | T-11, T-13 |
+| FR-G-25, 26 `Status()`, `StatusJSON()` | Done; validated by the web zod schema against a live realm | web contract test |
+| FR-G-30..33 subscription, caller identity, local Ignore | Done | unit + on-chain |
+| FR-G-12 event before panic (S) | **Not done.** The panic reverts the event anyway, and the watcher reads the error string (Appendix C T-03) | — |
+| FR-G-15, 40 (C) | Not done (cut list) | — |
+
+Evidence:
+- `gno test ./...`: 11 package tests.
+- Filetests: T-01 with the real guard (a calling realm's `recover()` cannot keep the INVARIANT rejection).
+- `scripts/test/phase1.sh gnodev`: 18/18 on-chain checks against the TEST ONLY fixtures `r/<ns>/abtestvault` and `r/<ns>/abtestregistry`. These cover real revert, RATE across blocks, BLOCKED via a registry function stored at init and used in later txs, breaker roles, Render banner and StatusJSON.
+
+**Decisions taken in Phase 1** (binding):
+
+1. **`(_ int, rlm realm)` convention.** Gno treats any function whose first parameter is a `realm` as crossing, and a `/p/` package may not declare one. So `Guard`, `Trip`, `Unpause`, `Retire`, `SetGuardian`, `TransferOwner`, `Ignore`, `Unignore`, `SetInvariantEnabled` and `SetMeterEnabled` take a placeholder `int` first, as `p/nt/ownable` does. Adopters write `shield.Guard(0, cur, func() {...})` and `shield.Trip(0, cur, reason)`.
+2. **`BlockCheck` is `func(addr address, realmPath string, minSeverity int) (bool, string)`.** Severity filtering happens in the registry, so the phase-2 registry exports `IsBlocked(addr, realmPath, minSeverity)` (three arguments; FR-R-13 amended).
+3. **Caller identity:** user call gives (user, ""); code realm gives (realm address, pkg path); MsgRun (ephemeral) gives (signing user, "").
+4. **A failing invariant cannot persist `lastResult = fail`**, because the call reverts. A `Trip` whose reason contains `ANTIBODY:INVARIANT:<id>` marks that invariant failed, and `Unpause` resets it to `unchecked`. The watcher passes the rejection string as the trip reason.
+5. **`StatusJSON` is enveloped** (`{"height","data"}`, like the registry) and adds `owner`, `guardian` and `lastTripHeight` to App. C.2 decision 4.
+6. **Retired** is terminal (owner only); guarded calls then reject with `ANTIBODY:PAUSED:breaker:retired`.
+7. **Unauthorized admin calls panic with `antibody: unauthorized: ...`** (lowercase, no `ANTIBODY:` prefix), so the watcher never treats them as attack signals.
+8. **Gno test gotcha:** unit tests do not revert state on panic the way a transaction does; tests that check rejections account for that.
+9. **RPC CORS:** gnodev and Onyx both return `Access-Control-Allow-Origin: *`, so Mission Control's browser code can poll the node directly (block ticker).
 

@@ -9,6 +9,7 @@ const n = getNetwork();
 const p = paths(n);
 const ATTACKER = "g1ck0kg3qr5ljfzy6nn4g50xye8umeqgqteeexcv";
 const WATCHER = "g1d598tyfatprdstalqutk62cnzpm3thvyy9mypg";
+const who = (owner: string) => ({ owner, guardian: WATCHER });
 export const MOCK_HEIGHT = 18_432;
 
 export const mockStats = Stats.parse({ protectedRealms: 4, activeAntibodies: 2, trips24h: 3, blockedCalls: 17 });
@@ -22,7 +23,7 @@ export const mockRealms = z.array(ProtectedRealm).parse([
 
 export const mockStatus: Record<string, ShieldStatus> = {
   [p.vaultA]: ShieldStatus.parse({
-    name: "Vault A", state: "paused", tripCount: 1, lastTripReason: "ANTIBODY:INVARIANT:vault-solvency",
+    name: "Vault A", state: "paused", ...who(n.ns), tripCount: 1, lastTripReason: "ANTIBODY:INVARIANT:vault-solvency", lastTripHeight: 18_409,
     invariants: [
       { id: "vault-solvency", enabled: true, lastResult: "fail" },
       { id: "share-price-monotonic", enabled: true, lastResult: "pass" },
@@ -31,7 +32,7 @@ export const mockStatus: Record<string, ShieldStatus> = {
     meters: [{ id: "withdraw-10blk", enabled: true, windowBlocks: 10, limit: 5_000_000_000, used: 4_100_000_000 }],
   }),
   [p.vaultB]: ShieldStatus.parse({
-    name: "Vault B (lending)", state: "active", tripCount: 0, lastTripReason: "",
+    name: "Vault B (lending)", state: "active", ...who(n.nsB), tripCount: 0, lastTripReason: "", lastTripHeight: 0,
     invariants: [
       { id: "lend-solvency", enabled: true, lastResult: "pass" },
       { id: "supply-matches-balances", enabled: true, lastResult: "pass" },
@@ -39,12 +40,12 @@ export const mockStatus: Record<string, ShieldStatus> = {
     meters: [{ id: "borrow-10blk", enabled: true, windowBlocks: 10, limit: 3_000_000_000, used: 250_000_000 }],
   }),
   [p.labVault]: ShieldStatus.parse({
-    name: "Lab Vault", state: "active", tripCount: 6, lastTripReason: "ANTIBODY:INVARIANT:vault-solvency",
+    name: "Lab Vault", state: "active", ...who(n.ns), tripCount: 6, lastTripReason: "ANTIBODY:INVARIANT:vault-solvency", lastTripHeight: 18_359,
     invariants: [{ id: "vault-solvency", enabled: true, lastResult: "pass" }],
     meters: [{ id: "withdraw-10blk", enabled: true, windowBlocks: 10, limit: 500_000_000, used: 0 }],
   }),
   [p.labLend]: ShieldStatus.parse({
-    name: "Lab Lend", state: "active", tripCount: 0, lastTripReason: "",
+    name: "Lab Lend", state: "active", ...who(n.nsB), tripCount: 0, lastTripReason: "", lastTripHeight: 0,
     invariants: [{ id: "lend-solvency", enabled: true, lastResult: "pass" }],
     meters: [{ id: "borrow-10blk", enabled: true, windowBlocks: 10, limit: 300_000_000, used: 0 }],
   }),

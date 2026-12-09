@@ -2,7 +2,32 @@
 
 An opt-in immune system for Gno.land realms. When one realm is attacked, the guard reverts the exploit, every subscribed realm becomes immune within seconds, and an AI-written autopsy is published on-chain from the attacker's own source.
 
-> Status: **Day 0** of the build for the Gnome Tavern hackathon. The spec is [`docs/SRS.md`](docs/SRS.md); progress is tracked in its Appendix C.
+> Status: **Phase 1 (guard package) done** in the build for the Gnome Tavern hackathon. The spec is [`docs/SRS.md`](docs/SRS.md); progress is tracked in its Appendix C.
+
+## Protect your realm
+
+```go
+import "gno.land/p/<ns>/antibody"
+import "gno.land/r/<ns>/registry"
+
+var shield = antibody.New(antibody.Options{Owner: owner, Guardian: watcher, Name: "My Vault"})
+var withdrawals = shield.Meter("withdraw-10blk", 10, 5_000_000_000)
+
+func init() {
+	shield.Invariant("solvency", func() bool { return assets >= liabilities })
+	shield.Subscribe("antibody", registry.IsBlocked, 1)
+}
+
+func Withdraw(cur realm, amount int64) {
+	shield.Guard(0, cur, func() { withdrawals.Add(amount); /* existing logic */ })
+}
+
+func Trip(cur realm, reason string) { shield.Trip(0, cur, reason) }
+func Unpause(cur realm)             { shield.Unpause(0, cur) }
+func StatusJSON() string            { return shield.StatusJSON() }
+```
+
+A rejected call panics with `ANTIBODY:<PAUSED|BLOCKED|INVARIANT|RATE>:<rule>:<detail>` and reverts. (The registry lands in phase 2; until then `r/<ns>/abtestregistry` stands in for tests.)
 
 ## Repository
 
@@ -19,17 +44,13 @@ docs/           SRS, competitor review
 Requirements: Go 1.22+, Node 20+, and the pinned gno toolchain (`gno`, `gnodev`, `gnokey` v1.8.1 in `$HOME/go/bin`).
 
 ```bash
-# 1. Start a local chain with the four dev accounts funded (empty workspace)
-mkdir -p /tmp/abws && touch /tmp/abws/gnowork.toml && cd /tmp/abws
-gnodev local -no-watch -no-examples -empty-blocks \
-  -add-account g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5=100000000000000ugnot \
-  -add-account g1kcdd3n0d472g2p5l8svyg9t0wq6h5857nq992f=100000000000000ugnot \
-  -add-account g1d598tyfatprdstalqutk62cnzpm3thvyy9mypg=100000000000000ugnot \
-  -add-account g1w4qqmxdk59xsh3x5hnp2z78s4ymyva8pnenfem=100000000000000ugnot
+# 1. Start a fresh local chain with the four dev accounts funded
+scripts/gnodev.sh            # in its own terminal
 
-# 2. Deploy and run the gate
+# 2. Deploy, run the gate and the phase-1 integration
 scripts/deploy.sh gnodev
 scripts/gate.sh gnodev
+scripts/test/phase1.sh gnodev
 
 # 3. Mission Control (mock data until the registry lands)
 cd web && npm install && npm run dev
