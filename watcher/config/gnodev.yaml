@@ -1,0 +1,23 @@
+# Watcher config for local gnodev (FR-W-30). Keys stay in the gnokey
+# keybase; the password comes from WATCHER_PASSWORD or password_file.
+chain_id: dev
+rpc: http://127.0.0.1:26657
+registry: gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/registry
+key_home: ../../.keys
+reporter_key: dev-watcher
+lab_key: dev-lab
+password_env: WATCHER_PASSWORD
+gas_fee: 1000000ugnot
+gas_wanted: 50000000
+state_dir: ../state/gnodev
+listen: 127.0.0.1:8787
+origins: ["http://localhost:3000", "http://127.0.0.1:3000"]
+poll_ms: 300
+refresh_blocks: 10
+policy:
+  default: {k: 1, w: 0}   # trip on first signal (demo default)
+allowlist:
+  - g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5   # namespace owner
+lab:
+  reset_blocks: 20
+source_hash: true
