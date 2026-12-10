@@ -47,6 +47,7 @@ type ProtectedRealm struct {
 	Lab          bool
 	LastTripID   string
 	BlockedCalls int
+	Reporters    []address // FR-R-04: empty = every registry reporter
 }
 
 // Antibody is a published attacker fingerprint (FR-R-10..18).
@@ -66,6 +67,7 @@ type Antibody struct {
 	CreatedAt    int64
 	AutopsyID    string
 	RetireReason string
+	ParentID     string // FR-R-16: set on a source-hash variant
 }
 
 // Trip is one breaker trip logged by a reporter (FR-R-20).
@@ -111,6 +113,7 @@ var (
 	antibodies = avl.NewTree() // padded id -> *Antibody
 	byAddr     = avl.NewTree() // caller address -> []string ids
 	byPath     = avl.NewTree() // caller realm path -> []string ids
+	byHash     = avl.NewTree() // source hash -> []string ids (FR-R-16)
 	trips      = avl.NewTree() // padded id -> *Trip
 	tripByTx   = avl.NewTree() // tx hash -> trip id
 	autopsies  = avl.NewTree() // padded id -> *Autopsy
@@ -137,6 +140,22 @@ func mustAdmin(c address) {
 	if c != admin {
 		panic("registry: unauthorized: admin only")
 	}
+}
+
+// mustReporterFor is mustReporter plus the victim realm's own allowlist
+// (FR-R-04): when the owner has chosen reporters, only those may write about
+// that realm.
+func mustReporterFor(c address, r *ProtectedRealm) *Reporter {
+	rep := mustReporter(c)
+	if len(r.Reporters) == 0 {
+		return rep
+	}
+	for _, a := range r.Reporters {
+		if a == c {
+			return rep
+		}
+	}
+	panic("registry: unauthorized: reporter not trusted by " + r.Path)
 }
 
 func mustReporter(c address) *Reporter {
@@ -254,8 +273,11 @@ func SetLab(cur realm, realmPath string, isLab bool) {
 func MarkActive(cur realm, realmPath string) {
 	r := mustRealm(realmPath)
 	c := cur.Previous().Address()
-	if c != r.Owner && c != admin && !reporters.Has(c.String()) {
-		panic("registry: unauthorized")
+	if c != r.Owner && c != admin {
+		if !reporters.Has(c.String()) {
+			panic("registry: unauthorized")
+		}
+		mustReporterFor(c, r)
 	}
 	r.Status = StatusActive
 }
@@ -263,12 +285,53 @@ func MarkActive(cur realm, realmPath string) {
 // CountBlocked adds n rejected BLOCKED/PAUSED calls seen by the watcher
 // (FR-W-10) to a realm's counter. Reporter only.
 func CountBlocked(cur realm, realmPath string, n int) {
-	mustReporter(cur.Previous().Address())
+	r := mustRealm(realmPath)
+	mustReporterFor(cur.Previous().Address(), r)
 	if n < 1 || n > 10000 {
 		panic("registry: n must be 1..10000")
 	}
-	mustRealm(realmPath).BlockedCalls += n
+	r.BlockedCalls += n
 	blockedTotal += n
+}
+
+// TrustReporter adds a registry reporter to a realm's own allowlist
+// (FR-R-04). Once the list is non-empty, only listed reporters may publish,
+// log trips or attach autopsies about that realm. Realm owner or admin.
+func TrustReporter(cur realm, realmPath string, addr address) {
+	r := mustOwnerOrAdmin(cur.Previous().Address(), realmPath)
+	if !reporters.Has(addr.String()) {
+		panic("registry: not a registry reporter")
+	}
+	for _, a := range r.Reporters {
+		if a == addr {
+			return
+		}
+	}
+	if len(r.Reporters) >= 10 {
+		panic("registry: at most 10 trusted reporters per realm")
+	}
+	r.Reporters = append(r.Reporters, addr)
+}
+
+// UntrustReporter removes a reporter from a realm's allowlist; an empty list
+// trusts every registry reporter again. Realm owner or admin.
+func UntrustReporter(cur realm, realmPath string, addr address) {
+	r := mustOwnerOrAdmin(cur.Previous().Address(), realmPath)
+	out := r.Reporters[:0]
+	for _, a := range r.Reporters {
+		if a != addr {
+			out = append(out, a)
+		}
+	}
+	r.Reporters = out
+}
+
+func mustOwnerOrAdmin(c address, realmPath string) *ProtectedRealm {
+	r := mustRealm(realmPath)
+	if c != r.Owner && c != admin {
+		panic("registry: unauthorized: realm owner or admin only")
+	}
+	return r
 }
 
 func mustRealm(path string) *ProtectedRealm {

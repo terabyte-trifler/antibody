@@ -200,7 +200,7 @@ func TestT19_JSONGetters(cur realm, t *testing.T) {
 	want := `{"height":7000,"data":{"id":"1","callerAddr":"` + attacker.String() + `","callerPath":"` + exploit +
 		`","sourceHash":"ast:abc","victim":"` + vaultA + `","ruleID":"vault-solvency","severity":3,"status":"active",` +
 		`"sandbox":false,"expiresAt":0,"reporter":"` + watcher.String() + `","txHash":"tx1","createdAt":`
-	if got := GetAntibodyJSON("1"); !strings.HasPrefix(got, want) || !strings.HasSuffix(got, `"autopsyID":"1","retireReason":""}}`) {
+	if got := GetAntibodyJSON("1"); !strings.HasPrefix(got, want) || !strings.HasSuffix(got, `"autopsyID":"1","retireReason":"","parentID":""}}`) {
 		t.Fatalf("GetAntibodyJSON\n got %s\nwant prefix %s", got, want)
 	}
 	if got := GetAntibodyJSON("999"); got != `{"height":7000,"data":null}` {
@@ -251,6 +251,85 @@ func TestRender(cur realm, t *testing.T) {
 	if cell("a|b`c\nd") != "a/b'c d" {
 		t.Fatal("cell must neutralise table and code breakers")
 	}
+}
+
+// T-22: the same exploit redeployed at a new path is blocked through a
+// source-hash variant before it attacks (FR-R-16, TH-04).
+func TestT22_SourceHashVariant(cur realm, t *testing.T) {
+	exploit2 := "gno.land/r/g1kcdd3n0d472g2p5l8svyg9t0wq6h5857nq992f/exploitcopy"
+	deployer := address("g1ck0kg3qr5ljfzy6nn4g50xye8umeqgqteeexcv")
+	if FindBySourceHash("ast:abc") != "1" {
+		t.Fatal("antibody 1 carries ast:abc")
+	}
+	testing.SetRealm(testing.NewUserRealm(stranger))
+	aborts(t, "reporter only", func() { PublishVariant(cross(cur), "1", deployer, exploit2, "ast:abc") })
+	testing.SetRealm(testing.NewUserRealm(watcher))
+	aborts(t, "does not match", func() { PublishVariant(cross(cur), "1", deployer, exploit2, "ast:other") })
+	aborts(t, "unknown antibody", func() { PublishVariant(cross(cur), "999", deployer, exploit2, "ast:abc") })
+	aborts(t, "not active", func() { PublishVariant(cross(cur), "3", deployer, exploit2, "") }) // retired in T-16
+
+	if ok, _ := IsBlocked(teamB, exploit2, 1); ok {
+		t.Fatal("copy blocked before the variant exists")
+	}
+	id := PublishVariant(cross(cur), "1", deployer, exploit2, "ast:abc")
+	if PublishVariant(cross(cur), "1", deployer, exploit2, "ast:abc") != id {
+		t.Fatal("variant must be idempotent per (parent, path)")
+	}
+	a := getAntibody(id)
+	if a.ParentID != "1" || a.Victim != vaultA || a.RuleID != "vault-solvency" || a.Severity != 3 || a.TxHash != "tx1" {
+		t.Fatalf("variant must inherit from its parent: %+v", a)
+	}
+	if ok, got := IsBlocked(teamB, exploit2, 1); !ok || got != id {
+		t.Fatal("any signer calling through the copy must be blocked")
+	}
+	if ids := idsFor(byAddr, deployer.String()); len(ids) == 0 || ids[len(ids)-1] != id {
+		t.Fatal("the copy's deployer must be indexed") // also hit by T-15's antibody 2
+	}
+	if FindBySourceHash("ast:abc") != "1" {
+		t.Fatal("FindBySourceHash returns the oldest live antibody")
+	}
+	if j := SourceHashesJSON(); !strings.Contains(j, `{"hash":"ast:abc","antibodyID":"1"}`) {
+		t.Fatalf("SourceHashesJSON = %s", j)
+	}
+	if !strings.HasSuffix(GetAntibodyJSON(id), `"parentID":"1"}}`) {
+		t.Fatal("variant JSON lacks parentID")
+	}
+}
+
+// FR-R-04: a realm owner may restrict which registry reporters write about
+// their realm.
+func TestPerRealmReporters(cur realm, t *testing.T) {
+	second := address("g1znn4mm7wmrcl8t34aer8rw2f5zge5ykxlqd4q0")
+	testing.SetRealm(testing.NewUserRealm(adminAddr))
+	AddReporter(cross(cur), second)
+
+	testing.SetRealm(testing.NewUserRealm(stranger))
+	aborts(t, "realm owner or admin", func() { TrustReporter(cross(cur), vaultB, watcher) })
+	testing.SetRealm(testing.NewUserRealm(teamB))
+	aborts(t, "not a registry reporter", func() { TrustReporter(cross(cur), vaultB, stranger) })
+	TrustReporter(cross(cur), vaultB, watcher)
+	TrustReporter(cross(cur), vaultB, watcher) // no duplicate
+	if r := mustRealm(vaultB); len(r.Reporters) != 1 {
+		t.Fatalf("reporters = %v", r.Reporters)
+	}
+	if !strings.Contains(RealmsJSON(), `"reporters":["`+watcher.String()+`"]`) {
+		t.Fatal("RealmsJSON lacks reporters")
+	}
+
+	testing.SetRealm(testing.NewUserRealm(second))
+	aborts(t, "not trusted by", func() { Publish(cross(cur), stranger, "", "", vaultB, "lend-solvency", 2, "tx-r4") })
+	aborts(t, "not trusted by", func() { LogTrip(cross(cur), vaultB, "lend-solvency", "tx-r4", 20) })
+	aborts(t, "not trusted by", func() { CountBlocked(cross(cur), vaultB, 1) })
+	aborts(t, "not trusted by", func() { MarkActive(cross(cur), vaultB) })
+	Publish(cross(cur), stranger, "", "", vaultA, "vault-solvency", 2, "tx-r4a") // vaultA trusts everyone
+
+	testing.SetRealm(testing.NewUserRealm(watcher))
+	Publish(cross(cur), stranger, "", "", vaultB, "lend-solvency", 2, "tx-r4b")
+
+	testing.SetRealm(testing.NewUserRealm(teamB))
+	UntrustReporter(cross(cur), vaultB, watcher)
+	testing.SetRealm(testing.NewUserRealm(second))
+	CountBlocked(cross(cur), vaultB, 1) // empty list trusts every reporter again
 }
 
 func TestAdminTransfer(cur realm, t *testing.T) {

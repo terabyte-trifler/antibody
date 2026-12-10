@@ -6,3 +6,5 @@ ns p/<ns>/antibody/jsonw
 ns p/<ns>/antibody
 ns r/<ns>/registry
 ns r/<ns>/abtestvault
+nsb r/<ns-b>/abtestexploit
+nsb r/<ns-b>/abtestexploitcopy

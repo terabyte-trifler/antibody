@@ -123,6 +123,7 @@ func realmJSON(r *ProtectedRealm) string {
 		"lab", jsonw.Bool(r.Lab),
 		"lastTripID", jsonw.String(r.LastTripID),
 		"blockedCalls", jsonw.Int(int64(r.BlockedCalls)),
+		"reporters", addrArray(r.Reporters),
 	)
 }
 
@@ -143,7 +144,31 @@ func antibodyJSON(a *Antibody, h int64) string {
 		"createdAt", jsonw.Int(a.CreatedAt),
 		"autopsyID", jsonw.String(a.AutopsyID),
 		"retireReason", jsonw.String(a.RetireReason),
+		"parentID", jsonw.String(a.ParentID),
 	)
+}
+
+func addrArray(as []address) string {
+	items := make([]string, 0, len(as))
+	for _, a := range as {
+		items = append(items, jsonw.String(a.String()))
+	}
+	return jsonw.Array(items)
+}
+
+// SourceHashesJSON lists the live source hashes the watcher matches new
+// addpkg transactions against (FR-R-16, FR-W-34): [{hash, antibodyID}],
+// one entry per hash (its oldest live antibody).
+func SourceHashesJSON() string {
+	h := runtime.ChainHeight()
+	items := []string{}
+	byHash.Iterate("", "", func(k string, _ any) bool {
+		if id := FindBySourceHash(k); id != "" {
+			items = append(items, jsonw.Object("hash", jsonw.String(k), "antibodyID", jsonw.String(id)))
+		}
+		return false
+	})
+	return jsonw.Envelope(h, jsonw.Array(items))
 }
 
 func tripJSON(t *Trip) string {

@@ -57,7 +57,7 @@ grep -vE '^\s*(#|$)' "$ROOT/scripts/packages.txt" | while read -r role tmpl; do
 	if [ "${DRY_RUN:-0}" = 1 ]; then continue; fi
 	args=(addpkg -pkgdir "$BUILD/$rel" -pkgpath "$path")
 	[ -n "${MAX_DEPOSIT:-}" ] && args+=(-max-deposit "$MAX_DEPOSIT")
-	gnokey_tx "$key" "${args[@]}" >&2
+	GAS_WANTED=$ADDPKG_GAS_WANTED GAS_FEE=$ADDPKG_GAS_FEE gnokey_tx "$key" "${args[@]}" >&2
 	[ "$WAIT_LIVE" = 1 ] && wait_live "$path"
 done
 log "done"

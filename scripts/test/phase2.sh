@@ -22,8 +22,7 @@ sleep 6
 log "attack (T-20 shape)"
 read -r ATX AH <<<"$(send "$KEY_NSB" "$V" Do 150)"
 expect "attack tx landed (failed)" "$AH" "$AH"
-txinfo=$(curl -s "$RPC/tx?hash=0x$(printf '%s' "$ATX" | base64 -d | xxd -p | tr -d '\n')" | grep -o "ANTIBODY:INVARIANT:within-capacity" | head -1)
-expect "RPC shows ANTIBODY:INVARIANT on the tx" "ANTIBODY:INVARIANT:within-capacity" "$txinfo"
+expect "RPC shows ANTIBODY:INVARIANT on the tx" "ANTIBODY:INVARIANT:within-capacity" "$(txlog "$ATX")"
 
 log "watcher response (FR-W-20 order: trip, logtrip, publish)"
 expect "non-reporter cannot publish (T-15)" "reporter only" "$(call "$KEY_LAB" "$R" Publish "$NSB" "" "" "$V" within-capacity 3 "$ATX")"
@@ -59,5 +58,33 @@ log "false positive (T-16 shape)"
 expect "watcher cannot retire" "victim owner or admin" "$(call "$KEY_WATCHER" "$R" Retire "$ABID" "fp")"
 expect "victim owner retires" OK "$(call "$KEY_NS" "$R" Retire "$ABID" "integration test cleanup")"
 expect "attacker no longer blocked" OK "$(call "$KEY_NSB" "$V" Do 1)"
+
+log "per-realm reporter allowlist (FR-R-04)"
+expect "non-reporter cannot be trusted" "not a registry reporter" "$(call "$KEY_NS" "$R" TrustReporter "$V" "$LAB")"
+expect "stranger cannot edit the list" "realm owner or admin" "$(call "$KEY_LAB" "$R" TrustReporter "$V" "$WATCHER")"
+expect "owner trusts the watcher" OK "$(call "$KEY_NS" "$R" TrustReporter "$V" "$WATCHER")"
+expect "RealmsJSON lists it" "$WATCHER" "$(jget "$(qjson "$R" "RealmsJSON()")" '[r["reporters"] for r in d["data"] if r["name"]=="abtestvault"][0]')"
+expect "trusted watcher still writes" OK "$(call "$KEY_WATCHER" "$R" CountBlocked "$V" 1)"
+expect "owner clears the list" OK "$(call "$KEY_NS" "$R" UntrustReporter "$V" "$WATCHER")"
+
+log "source-hash variant (T-22 shape)"
+E="gno.land/r/$NSB/abtestexploit"; E2="gno.land/r/$NSB/abtestexploitcopy"
+mkdir -p "$ROOT/build/bin" && go -C "$ROOT/watcher" build -o "$ROOT/build/bin/srchash" ./cmd/srchash
+H1=$("$ROOT/build/bin/srchash" -rpc "$RPC" "$E"); H2=$("$ROOT/build/bin/srchash" -rpc "$RPC" "$E2")
+expect "deployed copy hashes equal to the exploit" "$H1" "$H2"
+read -r ETX EH <<<"$(send "$KEY_NSB" "$E" Drain)"
+expect "attack through the exploit realm reverts" "ANTIBODY:INVARIANT:within-capacity" "$(txlog "$ETX")"
+expect "watcher publishes with source hash" OK "$(call "$KEY_WATCHER" "$R" Publish "$NSB" "$E" "$H1" "$V" within-capacity 3 "$ETX")"
+PID=$(abci_query vm/qeval "$R.FindBySourceHash(\"$H1\")" | sed -nE 's/^\("([0-9]+)" string\)$/\1/p')
+expect "FindBySourceHash finds it" "$PID" "${PID:-none}"
+expect "SourceHashesJSON lists it" "$PID" "$(jget "$(qjson "$R" "SourceHashesJSON()")" '[x["antibodyID"] for x in d["data"] if x["hash"]=="'"$H1"'"][0]')"
+expect "user via the copy: invariant only, not yet BLOCKED" "ANTIBODY:INVARIANT:" "$(call "$KEY_LAB" "$E2" Run)"
+expect "watcher links the copy (PublishVariant)" OK "$(call "$KEY_WATCHER" "$R" PublishVariant "$PID" "$NSB" "$E2" "$H2")"
+VID=$(jget "$(qjson "$R" "ListAntibodiesJSON(0)")" 'd["data"]["items"][0]["id"]')
+expect "variant JSON names its parent" "$PID" "$(jget "$(qjson "$R" "GetAntibodyJSON(\"$VID\")")" 'd["data"]["parentID"]')"
+expect "any signer via the copy -> BLOCKED before fn" "ANTIBODY:BLOCKED:$VID:" "$(call "$KEY_LAB" "$E2" Run)"
+expect "same user calling directly is served" OK "$(call "$KEY_LAB" "$V" Do 1)"
+expect "cleanup: owner retires variant" OK "$(call "$KEY_NS" "$R" Retire "$VID" "integration test cleanup")"
+expect "cleanup: owner retires parent" OK "$(call "$KEY_NS" "$R" Retire "$PID" "integration test cleanup")"
 
 [ $fails -eq 0 ] && log "phase-2 integration PASSED on $NETWORK" || { log "$fails check(s) FAILED"; exit 1; }

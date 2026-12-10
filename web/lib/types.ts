@@ -23,6 +23,7 @@ export const ProtectedRealm = z.object({
   lab: z.boolean(),
   lastTripID: z.string(), // "" when never tripped
   blockedCalls: z.number().int().nonnegative(),
+  reporters: z.array(z.string()), // FR-R-04 allowlist; [] = every registry reporter
 });
 export type ProtectedRealm = z.infer<typeof ProtectedRealm>;
 
@@ -45,6 +46,7 @@ export const Antibody = z.object({
   createdAt: height,
   autopsyID: z.string(), // "" until attached
   retireReason: z.string(), // "" unless retired
+  parentID: z.string(), // FR-R-16: set on a source-hash variant
 });
 export type Antibody = z.infer<typeof Antibody>;
 

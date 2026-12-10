@@ -37,3 +37,8 @@ print(ast.literal_eval(m.group(1)) if m else raw)'
 
 # jget <json> <python-expr over d> -> value
 jget() { python3 -I -c 'import sys,json;d=json.loads(sys.argv[1]);print(eval(sys.argv[2]))' "$1" "$2"; }
+
+# txlog <base64 tx hash> -> the ANTIBODY:... reason recorded for a landed tx
+txlog() {
+	curl -s "$RPC/tx?hash=0x$(printf '%s' "$1" | base64 -d | xxd -p | tr -d '\n')" | grep -oE "ANTIBODY:[A-Z]+:[a-z0-9-]+" | head -1
+}
