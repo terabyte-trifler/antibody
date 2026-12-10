@@ -5,7 +5,7 @@ import { getAutopsy } from "@/lib/data";
 import { shortAddr, shortPath } from "@/lib/format";
 import { paths } from "@/lib/network";
 
-export const revalidate = 5;
+export const dynamic = "force-dynamic";
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
   return { title: `Antibody · Autopsy #${(await params).id}` };

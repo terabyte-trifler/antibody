@@ -26,7 +26,7 @@ type Engine struct {
 	allow     map[string]bool
 	history   map[string][]int64 // victim -> heights of recent attack signals
 	tripped   map[string]int64   // victim -> height of the trip this run (dedupe within a block)
-	published map[string]bool    // fingerprint -> published this run
+	published map[string]int64   // fingerprint -> height published (dedupe within a block only)
 }
 
 // New builds an engine. allow lists addresses never published against.
@@ -35,7 +35,7 @@ func New(def Rule, perRealm map[string]Rule, allow []string) *Engine {
 		def.K = 1
 	}
 	e := &Engine{def: def, perRealm: perRealm, allow: map[string]bool{}, history: map[string][]int64{},
-		tripped: map[string]int64{}, published: map[string]bool{}}
+		tripped: map[string]int64{}, published: map[string]int64{}}
 	for _, a := range allow {
 		e.allow[a] = true
 	}
@@ -79,8 +79,10 @@ func (e *Engine) Decide(s detect.Signal, signer string, h int64) Decision {
 	switch {
 	case e.allow[signer]:
 		d.Why += "; signer allowlisted, no antibody"
-	case e.published[fp]:
-		d.Why += "; antibody already published this run"
+	case e.published[fp] == h:
+		// Only within one block: across blocks the registry's own
+		// idempotency decides, so a retired antibody can be re-raised.
+		d.Why += "; antibody already published this block"
 	default:
 		d.Publish = true
 	}
@@ -91,9 +93,9 @@ func (e *Engine) Decide(s detect.Signal, signer string, h int64) Decision {
 // re-trip; MarkPublished does the same for a fingerprint.
 func (e *Engine) MarkTripped(victim string, h int64) { e.tripped[victim] = h }
 
-// MarkPublished records that an antibody exists for the fingerprint.
-func (e *Engine) MarkPublished(signer, callerPath, victim, rule string) {
-	e.published[signer+"|"+callerPath+"|"+victim+"|"+rule] = true
+// MarkPublished records that the fingerprint was published at height h.
+func (e *Engine) MarkPublished(signer, callerPath, victim, rule string, h int64) {
+	e.published[signer+"|"+callerPath+"|"+victim+"|"+rule] = h
 }
 
 // ForgetVictim clears trip state for a victim after a lab reset, so the

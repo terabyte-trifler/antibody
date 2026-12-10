@@ -5,7 +5,7 @@ import { Panel, Tag } from "@/components/ui";
 import { getRealmDetail } from "@/lib/data";
 import { shortHash, shortPath } from "@/lib/format";
 
-export const revalidate = 5;
+export const dynamic = "force-dynamic";
 
 const decode = (segs: string[]) => segs.map(decodeURIComponent).join("/");
 

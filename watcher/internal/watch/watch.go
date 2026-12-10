@@ -253,7 +253,7 @@ func (w *Watcher) respond(sig detect.Signal, d policy.Decision, signer string, t
 		case kinds[i] == feed.Trip:
 			w.pol.MarkTripped(sig.Victim, h)
 		case kinds[i] == feed.Publish:
-			w.pol.MarkPublished(signer, sig.CallerPath, sig.Victim, sig.Rule)
+			w.pol.MarkPublished(signer, sig.CallerPath, sig.Victim, sig.Rule, h)
 			if err := w.queueAutopsy(results[i].Return, sig, signer, hash, tx, run, h); err != nil {
 				w.log.Warn("autopsy queue", "err", err)
 				continue

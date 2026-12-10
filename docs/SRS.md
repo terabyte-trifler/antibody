@@ -1125,3 +1125,46 @@ Also public at https://onyx.testnets.gno.land/r/g1sj8xzw3sg9d4ejp8vtwgqfz2pq2x08
 2. **The registry addpkg needs about 52M gas** (43M on Onyx), over the 50M call limit. `deploy.sh` uses `ADDPKG_GAS_WANTED=200000000` (Onyx block MaxGas is 3B; fee 0.2 GNOT).
 3. **Allowlists gate writes, not reads.** `IsBlocked` keeps the 3-argument `BlockCheck` signature, so a realm's allowlist decides who may write about it, not which antibodies it honours.
 
+### C.6 Phase 3 (partial) and Phase 4 watcher (10 Dec 2026)
+
+**Phase 3, done:**
+- **Invariant packs** `p/<ns>/antibody/packs/{vault,grc20,escrow}`, covering FR-D-01..03 and T-18. Each pack passes correct behaviour and rejects its seeded bugs under `Shield.Guard`.
+  - `vault`: `vault-solvency` (assets cover shares at the high-water share price; `FeeEvent` resets the mark), `vault-backing`, and an optional `withdraw` meter.
+  - `grc20`: supply-sum, supply-paths and no-negative.
+  - `escrow`: release-once, payout and locked; the event rules are checked first.
+- **Mission Control pages** on live registry data (FR-F-11, FR-F-12): `/antibodies` (paged), `/realms/[...path]`, and a plain-text `/autopsy/[id]`.
+
+**Phase 3, not done:**
+- The intentionally vulnerable demo realms (Vault A, A-unguarded, Vault B, lab realms) and the allowlisted exploit realm (FR-D-10..13, FR-D-17).
+- T-20 and T-23 on those realms.
+
+The TEST ONLY fixtures `abtestvault`, `abtestexploit` and `abtestexploitcopy` stand in for them in every loop test until they exist.
+
+**Phase 4, the watcher** (`watcher/`, Go 1.25, gno v1.8.1 libraries):
+
+| Requirement | State |
+|---|---|
+| FR-W-01 ingestion | RPC polling of `/block` + `/block_results`, amino-decoded messages. The indexer subscription is not used: the RPC carries everything needed and works on gnodev too |
+| FR-W-02..04 detection | Rejection parsed from the DeliverTx log. The victim is the stack frame after `Shield.Guard`, the calling realm the next differing frame, and the signer comes from MsgCall/MsgRun. Realms not enrolled in the registry are ignored |
+| FR-W-05 cursor | Done; T-31 passed (see below) |
+| FR-W-10, 11, 13, 24 policy | Done: K-in-W per realm; allowlisted signers trip the realm but never get an antibody; duplicates are suppressed only within one block, and across blocks the registry's idempotency decides |
+| FR-W-20..22 response | Trip, LogTrip and Publish are signed with consecutive sequence numbers and broadcast together, so the three separate transactions can share a block. Failed sends are retried 3 times; transactions that fail on-chain are not retried. The Medic job goes to `state/medic/queue/<id>.json` |
+| FR-W-23 | Keys stay in the gnokey keybase; the password comes from an env var or the gitignored file and is never logged |
+| FR-W-30..32, 35 | YAML config per network, JSON decision lines, `-live` coloured feed, `/healthz`, SSE `/events` (50-event replay, 15 s heartbeat, CORS allowlist) |
+| FR-W-34 (C) | The addpkg source-hash matcher calls `PublishVariant` |
+| FR-W-36 lab reset | Implemented with a distinct lab key; untested until the lab realms exist |
+| FR-W-12 simulation (S), FR-W-33 webhooks (C), FR-W-37 (C) | Not done |
+
+**Measurements:**
+- **T-30 shape on Onyx:** attack at h=1754957; Trip, LogTrip and Publish all in h=1754959, 7.4 s later. That is trip +2 blocks and antibody +2 blocks, inside the ≤2 and ≤3 targets.
+- **gnodev** mints one block per transaction, so block counts there say little. In wall-clock time the trip came 0.95 s after the attack and the antibody 1.57 s after it.
+- **T-31:** an attack sent while the watcher was stopped was handled on restart; a second restart took 0 actions.
+- **T-32:** covered by the policy unit tests plus on-chain idempotency.
+- **Browser check:** with Mission Control on gnodev and the watcher running, an attack streamed 5 events into the feed and flipped the realm card to Paused, showing the failed invariant.
+
+**Decisions** (binding):
+
+1. **Replay after downtime.** The watcher processes every block missed while it was down (FR-W-05). Before running `scripts/test/*.sh`, stop the watcher, or delete `watcher/state/<net>/cursor.json` before its next start; otherwise it acts on the test attacks afterwards. This happened once on 10 Dec and was cleaned up.
+2. **Fresh pages.** Mission Control pages render on every request (`force-dynamic`, `no-store` reads) instead of caching for 5 s, so a watcher event followed by `router.refresh()` shows fresh state.
+3. **Web FeedEvent** stays the 7-type enum. The watcher adds optional fields (`code`, `callerPath`, `detail`, `attackTx`, `attackHeight`, `error`), which zod strips.
+

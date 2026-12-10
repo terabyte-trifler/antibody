@@ -4,7 +4,7 @@ import { Panel, Tag } from "@/components/ui";
 import { getAntibodies } from "@/lib/data";
 
 export const metadata = { title: "Antibody · Antibodies" };
-export const revalidate = 5;
+export const dynamic = "force-dynamic";
 
 export default async function Page({ searchParams }: { searchParams: Promise<{ page?: string }> }) {
   const sp = await searchParams;

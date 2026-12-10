@@ -53,8 +53,12 @@ scripts/gate.sh gnodev
 scripts/test/phase1.sh gnodev
 scripts/test/phase2.sh gnodev
 
+# Watcher (stop it before running the test scripts above)
+(cd watcher && go build -o ../build/bin/watcher ./cmd/watcher)
+(cd watcher && WATCHER_PASSWORD=devpass ../build/bin/watcher -config config/gnodev.yaml -live)
+
 # 3. Mission Control against the local chain (omit the variable for mock data)
-cd web && npm install && NEXT_PUBLIC_NETWORK=gnodev npm run dev
+cd web && npm install && NEXT_PUBLIC_NETWORK=gnodev npm run dev   # live feed streams from the watcher on :8787
 ```
 
 Gno tests: `cd gno && gno test ./...`. Web tests: `cd web && npm test`.

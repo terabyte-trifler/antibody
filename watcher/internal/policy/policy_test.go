@@ -27,7 +27,7 @@ func TestFirstSignalAndDedupe(t *testing.T) {
 		t.Fatalf("%+v", d)
 	}
 	e.MarkTripped("gno.land/r/x/v", 10)
-	e.MarkPublished("g1a", "gno.land/r/y/e", "gno.land/r/x/v", "r")
+	e.MarkPublished("g1a", "gno.land/r/y/e", "gno.land/r/x/v", "r", 10)
 	if d := e.Decide(sig(detect.Invariant), "g1a", 10); d.Trip || d.Publish {
 		t.Fatalf("duplicate acted: %+v", d)
 	}
@@ -59,5 +59,17 @@ func TestAllowlist(t *testing.T) {
 	e := New(Rule{K: 1}, nil, []string{"g1owner"})
 	if d := e.Decide(sig(detect.Invariant), "g1owner", 5); !d.Trip || d.Publish {
 		t.Fatalf("%+v", d)
+	}
+}
+
+// A later attack by the same fingerprint is published again: the antibody
+// may have been retired meanwhile, and Publish is idempotent on-chain.
+func TestRepublishAcrossBlocks(t *testing.T) {
+	e := New(Rule{K: 1}, nil, nil)
+	e.Decide(sig(detect.Invariant), "g1a", 10)
+	e.MarkTripped("gno.land/r/x/v", 10)
+	e.MarkPublished("g1a", "gno.land/r/y/e", "gno.land/r/x/v", "r", 10)
+	if d := e.Decide(sig(detect.Invariant), "g1a", 30); !d.Trip || !d.Publish {
+		t.Fatalf("later block must act again: %+v", d)
 	}
 }

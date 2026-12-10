@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { BlockTicker } from "@/components/block-ticker";
-import { LiveFeed } from "@/components/live-feed";
+import { LiveFeedStream } from "@/components/live-feed-stream";
 import { AntibodyTable } from "@/components/antibody-table";
 import { RealmCard } from "@/components/realm-card";
 import { Panel, Tag } from "@/components/ui";
@@ -8,7 +8,7 @@ import { getDashboard } from "@/lib/data";
 import { shortPath } from "@/lib/format";
 import { paths } from "@/lib/network";
 
-export const revalidate = 5; // FR-F-03
+export const dynamic = "force-dynamic"; // live data on every request; the watcher stream triggers refreshes (FR-F-03, FR-F-05)
 
 export default async function MissionControl() {
   const d = await getDashboard();
@@ -67,7 +67,7 @@ export default async function MissionControl() {
         </div>
 
         <Panel title="Live feed" action={<span className="text-xs text-muted">watcher</span>}>
-          <LiveFeed events={d.feed} txUrl={d.network.explorerTx} offline={d.feedOffline} />
+          <LiveFeedStream initial={d.feed} watcherUrl={d.isMock ? "" : d.network.watcherUrl} polledOffline={d.feedOffline} />
         </Panel>
       </div>
 

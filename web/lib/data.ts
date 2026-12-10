@@ -46,7 +46,7 @@ function mockDashboard(network: Network): Dashboard {
 }
 
 async function chainDashboard(network: Network): Promise<Dashboard> {
-  const c = new GnoClient(network.rpc, { next: { revalidate: 5 } } as RequestInit);
+  const c = new GnoClient(network.rpc, { cache: "no-store" });
   const reg = paths(network).registry;
   const [stats, realms, abs, trips] = await Promise.all([
     c.json(reg, "StatsJSON()", Stats),
@@ -96,7 +96,7 @@ export function feedFromChain(trips: Trip[], antibodies: Antibody[]): FeedEvent[
 // ---- per-page loaders (FR-F-11, FR-F-12) --------------------------------------
 
 function client(network: Network) {
-  return new GnoClient(network.rpc, { next: { revalidate: 5 } } as RequestInit);
+  return new GnoClient(network.rpc, { cache: "no-store" });
 }
 const isMock = (n: Network) => n.name === "mock" || !n.rpc;
 
