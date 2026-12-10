@@ -22,10 +22,11 @@ export const ProtectedRealm = z.object({
   status: RealmStatus,
   lab: z.boolean(),
   lastTripID: z.string(), // "" when never tripped
+  blockedCalls: z.number().int().nonnegative(),
 });
 export type ProtectedRealm = z.infer<typeof ProtectedRealm>;
 
-export const AntibodyStatus = z.enum(["active", "retired"]);
+export const AntibodyStatus = z.enum(["active", "retired", "expired"]); // expired is computed from expiresAt
 export const Severity = z.union([z.literal(1), z.literal(2), z.literal(3)]);
 
 export const Antibody = z.object({
@@ -43,6 +44,7 @@ export const Antibody = z.object({
   txHash: z.string(),
   createdAt: height,
   autopsyID: z.string(), // "" until attached
+  retireReason: z.string(), // "" unless retired
 });
 export type Antibody = z.infer<typeof Antibody>;
 

@@ -1035,3 +1035,49 @@ Evidence:
 8. **Gno test gotcha:** unit tests do not revert state on panic the way a transaction does; tests that check rejections account for that.
 9. **RPC CORS:** gnodev and Onyx both return `Access-Control-Allow-Origin: *`, so Mission Control's browser code can poll the node directly (block ticker).
 
+### C.4 Phase 2 delivered: registry realm (10 Dec 2026)
+
+`gno.land/r/<ns>/registry`, 4 files (registry, antibodies, json, render) on `p/nt/avl/v0` (live on Onyx).
+
+| Requirement | State |
+|---|---|
+| FR-R-01 Enroll; FR-R-02 reporters; FR-R-03 TransferAdmin (S) | Done |
+| FR-R-10..15 Publish with evidence, address and path indexes, IsBlocked, severity/status/expiry, Retire | Done |
+| FR-R-17 reporter false-positive count (S) | Done |
+| FR-R-18 lab realms give sandboxed antibodies with expiry ≤ labMaxExpiry (200) | Done |
+| FR-R-20..22 LogTrip, AttachAutopsy (8 KB cap), `Render("autopsy/<id>")` | Done |
+| FR-R-23 immutable autopsy + addenda (S) | Done |
+| FR-R-30..34 Render home, realms, antibodies, trips, realm/<path> (S) | Done; gnoweb Markdown only, table/code text sanitized |
+| FR-R-35, 36 JSON getters with height envelope | Done; validated against the web zod schemas on a live chain |
+| FR-R-16 source-hash matching (S) | **Not done**; first on the cut list. `sourceHash` is stored and shown so the Medic can fill it later |
+| FR-R-04 per-realm reporter allowlist (C) | Not done |
+
+Evidence:
+- `gno test`: 8 registry tests (T-15, T-16, T-17, T-19, enrolment, trips/autopsy, Render, admin).
+- `scripts/test/phase2.sh gnodev`: 25/25, and passes on re-run. It drives the loop the watcher will automate: attack tx reverts with INVARIANT → watcher Trip → LogTrip → Publish (idempotent) → attacker retry rejected `ANTIBODY:BLOCKED:<id>` while a user is served → autopsy (immutable) → victim owner retires → attacker unblocked.
+- `phase1.sh` still 15/15.
+- Mission Control built with `NEXT_PUBLIC_NETWORK=gnodev` renders the live registry and realm status.
+
+**Decisions taken in Phase 2** (binding):
+
+1. **Ownership = namespace.** `Enroll` records the realm's owner as the address in its path (`gno.land/r/<owner>/...`), since only that address can deploy there. It may be called by that address, by the realm itself (self-enrolment from `init` via `cur.Previous().PkgPath()`), or by the admin.
+2. **Amended signatures:**
+   - `IsBlocked(addr, realmPath, minSeverity)` (C.3 decision 2)
+   - `AttachAutopsy(cur, antibodyID, markdown, model, promptVersion)` (the data model needs model and prompt version)
+   - `LogTrip` returns the trip ID
+3. **New calls:**
+   - `MarkActive(cur, path)`: reporter, owner or admin, after an unpause or lab reset
+   - `CountBlocked(cur, path, n)`: reporter; feeds the blocked-calls counters (FR-W-10)
+   - `AddAddendum`, `SetLabMaxExpiry`, `SetMissionControlURL` (http(s) only)
+4. **Idempotency in the registry too.** Re-publishing an active fingerprint (caller, caller path, victim, rule) returns the existing ID; `LogTrip` with a known tx hash returns the existing trip (FR-W-24).
+5. **JSON shapes.**
+   - `RealmsJSON` data is an array.
+   - List getters are `{page (from 0), total, items ≤ 50}`, newest first.
+   - A missing record gives `"data": null`.
+   - Antibody `status` is `active | retired | expired` (expired computed from `expiresAt`), plus `retireReason`.
+   - ProtectedRealm adds `blockedCalls`.
+6. **Non-JSON getters** (`GetAntibody`, `ListAntibodies`, `ListTrips` in 11.3) are not built; the JSON getters serve tools and the web app.
+7. **gnodev** now preloads `gno.land/p/nt/avl/v0` (`scripts/gnodev.sh`), matching Onyx genesis.
+8. **Test gotcha:** `testing.SetRealm` affects only the calling frame, so tests call it inline, not through a helper.
+9. **Feed fallback.** Until the watcher's SSE stream exists, Mission Control rebuilds the feed from on-chain trips and antibodies and shows "Live feed offline" (FR-F-05).
+

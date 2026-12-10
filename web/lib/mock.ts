@@ -15,10 +15,10 @@ export const MOCK_HEIGHT = 18_432;
 export const mockStats = Stats.parse({ protectedRealms: 4, activeAntibodies: 2, trips24h: 3, blockedCalls: 17 });
 
 export const mockRealms = z.array(ProtectedRealm).parse([
-  { path: p.vaultA, name: "Vault A", owner: n.ns, enrolledAt: 120, status: "paused", lab: false, lastTripID: "3" },
-  { path: p.vaultB, name: "Vault B (lending)", owner: n.nsB, enrolledAt: 140, status: "active", lab: false, lastTripID: "" },
-  { path: p.labVault, name: "Lab Vault", owner: n.ns, enrolledAt: 160, status: "active", lab: true, lastTripID: "2" },
-  { path: p.labLend, name: "Lab Lend", owner: n.nsB, enrolledAt: 161, status: "active", lab: true, lastTripID: "" },
+  { path: p.vaultA, name: "Vault A", owner: n.ns, enrolledAt: 120, status: "paused", lab: false, lastTripID: "3", blockedCalls: 12 },
+  { path: p.vaultB, name: "Vault B (lending)", owner: n.nsB, enrolledAt: 140, status: "active", lab: false, lastTripID: "", blockedCalls: 0 },
+  { path: p.labVault, name: "Lab Vault", owner: n.ns, enrolledAt: 160, status: "active", lab: true, lastTripID: "2", blockedCalls: 5 },
+  { path: p.labLend, name: "Lab Lend", owner: n.nsB, enrolledAt: 161, status: "active", lab: true, lastTripID: "", blockedCalls: 0 },
 ]);
 
 export const mockStatus: Record<string, ShieldStatus> = {
@@ -55,12 +55,12 @@ export const mockAntibodies = z.array(Antibody).parse([
   {
     id: "2", callerAddr: ATTACKER, callerPath: p.exploit, sourceHash: "ast:7f3a…c21", victim: p.vaultA,
     ruleID: "vault-solvency", severity: 3, status: "active", sandbox: false, expiresAt: 0, reporter: WATCHER,
-    txHash: "3NNqQ+8GZikcVWsfc5h3srRg0yhsv5fHsIwZ267QhL0=", createdAt: 18_410, autopsyID: "2",
+    txHash: "3NNqQ+8GZikcVWsfc5h3srRg0yhsv5fHsIwZ267QhL0=", createdAt: 18_410, autopsyID: "2", retireReason: "",
   },
   {
     id: "1", callerAddr: "g1w4qqmxdk59xsh3x5hnp2z78s4ymyva8pnenfem", callerPath: p.exploit, sourceHash: "ast:7f3a…c21",
     victim: p.labVault, ruleID: "vault-solvency", severity: 2, status: "active", sandbox: true, expiresAt: 18_560,
-    reporter: WATCHER, txHash: "2cKsVkYKi31TA+QZtdVgGQ+MZjKsPI71fGd7rEs3yII=", createdAt: 18_360, autopsyID: "1",
+    reporter: WATCHER, txHash: "2cKsVkYKi31TA+QZtdVgGQ+MZjKsPI71fGd7rEs3yII=", createdAt: 18_360, autopsyID: "1", retireReason: "",
   },
 ]);
 

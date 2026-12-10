@@ -2,7 +2,7 @@
 
 An opt-in immune system for Gno.land realms. When one realm is attacked, the guard reverts the exploit, every subscribed realm becomes immune within seconds, and an AI-written autopsy is published on-chain from the attacker's own source.
 
-> Status: **Phase 1 (guard package) done** in the build for the Gnome Tavern hackathon. The spec is [`docs/SRS.md`](docs/SRS.md); progress is tracked in its Appendix C.
+> Status: **Phase 2 (registry) done** in the build for the Gnome Tavern hackathon. The spec is [`docs/SRS.md`](docs/SRS.md); progress is tracked in its Appendix C.
 
 ## Protect your realm
 
@@ -27,7 +27,7 @@ func Unpause(cur realm)             { shield.Unpause(0, cur) }
 func StatusJSON() string            { return shield.StatusJSON() }
 ```
 
-A rejected call panics with `ANTIBODY:<PAUSED|BLOCKED|INVARIANT|RATE>:<rule>:<detail>` and reverts. (The registry lands in phase 2; until then `r/<ns>/abtestregistry` stands in for tests.)
+A rejected call panics with `ANTIBODY:<PAUSED|BLOCKED|INVARIANT|RATE>:<rule>:<detail>` and reverts. Enrol the realm once with `registry.Enroll(cur, "gno.land/r/<you>/<realm>", "Name")`.
 
 ## Repository
 
@@ -51,9 +51,10 @@ scripts/gnodev.sh            # in its own terminal
 scripts/deploy.sh gnodev
 scripts/gate.sh gnodev
 scripts/test/phase1.sh gnodev
+scripts/test/phase2.sh gnodev
 
-# 3. Mission Control (mock data until the registry lands)
-cd web && npm install && npm run dev
+# 3. Mission Control against the local chain (omit the variable for mock data)
+cd web && npm install && NEXT_PUBLIC_NETWORK=gnodev npm run dev
 ```
 
 Gno tests: `cd gno && gno test ./...`. Web tests: `cd web && npm test`.

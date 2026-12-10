@@ -5,7 +5,7 @@ package abtestvault
 
 import (
 	"gno.land/p/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/antibody"
-	"gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/abtestregistry"
+	"gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/registry"
 )
 
 const capacity = 100
@@ -22,7 +22,7 @@ var (
 
 func init() {
 	shield.Invariant("within-capacity", func() bool { return count <= capacity })
-	shield.Subscribe("abtest", abtestregistry.IsBlocked, 1)
+	shield.Subscribe("antibody", registry.IsBlocked, 1)
 }
 
 // Do adds n to the counter under the guard. n > capacity breaks the

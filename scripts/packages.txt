@@ -4,5 +4,5 @@ ns p/<ns>/gatepkg
 ns r/<ns>/gatevictim
 ns p/<ns>/antibody/jsonw
 ns p/<ns>/antibody
-ns r/<ns>/abtestregistry
+ns r/<ns>/registry
 ns r/<ns>/abtestvault

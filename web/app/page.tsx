@@ -34,6 +34,12 @@ export default async function MissionControl() {
         </div>
       </div>
 
+      {d.error && (
+        <p role="alert" className="rounded border border-bad/50 bg-bad/10 px-3 py-2 text-sm text-bad">
+          Could not read the registry on {d.network.chainId}: {d.error}
+        </p>
+      )}
+
       <dl className="grid grid-cols-2 gap-3 md:grid-cols-4">
         {counters.map((c) => (
           <div key={c.label} className="rounded-lg border border-line bg-panel px-4 py-3">

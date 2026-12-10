@@ -9,4 +9,7 @@ WS=${GNODEV_WS:-$(mktemp -d)}
 cd "$WS"
 args=()
 for a in "$DEV_NS" "$DEV_NSB" "$DEV_WATCHER" "$DEV_LAB"; do args+=(-add-account "$a=100000000000000ugnot"); done
-exec gnodev local -no-watch -no-examples -empty-blocks -root "$ROOT/vendor-tools/gno" "${args[@]}"
+# Examples resolve on demand; preload the ones our realms import so addpkg
+# finds them (Onyx has these live at genesis).
+PRELOAD=gno.land/p/nt/avl/v0
+exec gnodev local -no-watch -empty-blocks -root "$ROOT/vendor-tools/gno" -paths "$PRELOAD" "${args[@]}"
