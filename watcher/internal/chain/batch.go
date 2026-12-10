@@ -25,6 +25,8 @@ type Spec struct {
 // that failed CheckTx or did not land has its error set, and later calls
 // of the batch are not sent (their sequence would be out of order).
 func (s *Signer) Batch(ctx context.Context, calls []Spec) ([]Result, []error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	res := make([]Result, len(calls))
 	errs := make([]error, len(calls))
 	acc, _, err := s.gc.QueryAccount(mustAddr(s.Addr))

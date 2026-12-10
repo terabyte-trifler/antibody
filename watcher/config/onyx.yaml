@@ -21,3 +21,10 @@ allowlist:
 lab:
   reset_blocks: 20
 source_hash: true
+medic:
+  enabled: true
+  model: claude-opus-5-5
+  effort: medium
+  timeout_s: 45
+  gnoweb: https://onyx.testnets.gno.land
+  explorer_tx: "https://gnoscan.io/transactions/details?txhash={hash}&chainId=onyx-1"

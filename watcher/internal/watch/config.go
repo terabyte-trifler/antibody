@@ -42,7 +42,21 @@ type Config struct {
 	Lab       struct {
 		ResetBlocks int64 `yaml:"reset_blocks"`
 	} `yaml:"lab"`
-	SourceHash bool `yaml:"source_hash"` // FR-W-34 addpkg matcher
+	SourceHash bool  `yaml:"source_hash"` // FR-W-34 addpkg matcher
+	Medic      Medic `yaml:"medic"`
+}
+
+// Medic configures the in-process autopsy worker (SRS 8). Model "" means
+// rule-based reports only; the API key comes from the SDK's credential
+// chain (ANTHROPIC_API_KEY or an ant auth profile), never from this file.
+type Medic struct {
+	Enabled    bool   `yaml:"enabled"`
+	Model      string `yaml:"model"`
+	Effort     string `yaml:"effort"`
+	TimeoutS   int    `yaml:"timeout_s"`
+	Gnoweb     string `yaml:"gnoweb"`
+	ExplorerTx string `yaml:"explorer_tx"` // URL template with {hash}
+	Web        string `yaml:"web"`
 }
 
 // LoadConfig reads and validates a config file; relative paths resolve
@@ -54,6 +68,7 @@ func LoadConfig(path string) (*Config, error) {
 	}
 	c := &Config{GasWanted: 50_000_000, PollMS: 500, RefreshBlocks: 20, StateDir: "state", Listen: "127.0.0.1:8787", Start: "latest"}
 	c.Lab.ResetBlocks = 20
+	c.Medic.TimeoutS = 45
 	c.Policy.Default = policy.Rule{K: 1}
 	if err := yaml.Unmarshal(b, c); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)

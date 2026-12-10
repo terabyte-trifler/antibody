@@ -1168,3 +1168,51 @@ The TEST ONLY fixtures `abtestvault`, `abtestexploit` and `abtestexploitcopy` st
 2. **Fresh pages.** Mission Control pages render on every request (`force-dynamic`, `no-store` reads) instead of caching for 5 s, so a watcher event followed by `router.refresh()` shows fresh state.
 3. **Web FeedEvent** stays the 7-type enum. The watcher adds optional fields (`code`, `callerPath`, `detail`, `attackTx`, `attackHeight`, `error`), which zod strips.
 
+
+### C.7 Phase 5: AI Medic and safe autopsy pages (10 Dec 2026)
+
+The Medic is `watcher/internal/medic`, run in-process by the watcher when `medic.enabled` is set. It shares the reporter key; `chain.Signer` now serialises its own calls. `cmd/medic` renders one job without attaching it, and `-prompt` prints exactly what the model would see.
+
+| Requirement | State |
+|---|---|
+| FR-M-01 | Drains `state/<net>/medic/queue`; each job moves queue → work → done/failed, and jobs left in work/ resume on restart |
+| FR-M-02, 03 | Attacker realm source via `vm/qfile`; MsgRun source from the job's `runFiles`; test files excluded |
+| FR-M-04 | Victim source plus a 30-line excerpt of wherever the rule ID is defined (the victim itself, or an imported `p/` pack) |
+| FR-M-05 (S) | The victim's `StatusJSON()` after the attack, when it exposes one (before-state not collected) |
+| FR-M-10..12 | Prompt `medic-v1`: a fixed system prompt plus tagged blocks (`<facts>`, `<attacker_source>`, `<victim_source>`, `<invariant_source>`, `<victim_status>`). The answer is constrained by a structured-output JSON schema and then validated in code (fields, enum, ≤ 2-sentence summary, 1..8 steps, length caps). Invalid output is retried once with the validator's message; API errors, refusals and timeouts go straight to the rule-based template |
+| FR-M-13 | Only public chain data is sent; the API key comes from the SDK credential chain (`ANTHROPIC_API_KEY` or an `ant auth` profile), never from config or the repo |
+| FR-M-14 | Header line: "AI-generated; verify before acting", model and prompt version. The model recorded is the one that answered. Template reports say they are rule-based |
+| FR-M-17 (S) | A lab job whose source hash already has an autopsy gets a "Repeat of autopsy #N" page without a model call (`state/medic/byhash.json`) |
+| FR-M-20..22 | Markdown is always ≤ 8192 bytes: the MsgRun source excerpt shrinks first, then the analysis is cut, and the facts section is never cut. "Verified on-chain facts" is built from the job only, with links to attacker source on gnoweb (`$source`), the tx on the explorer, the victim, the registry antibodies page and the Mission Control realm page |
+| FR-M-15, 16 | The source hash comes from the watcher (FR-W-34). The MCP tool (C) is not done |
+
+**Model:** `claude-opus-5-5` at effort `medium`, through the Messages API with the server-side fallback beta (`fallbacks: "default"`). If a safety classifier declines to analyse exploit code, a fallback model answers inside the same call, and the report names whichever model answered. Thinking is left at the model default. Each job has a 45 s analysis budget (`medic.timeout_s`) so the autopsy can land within FR-M-21's 60 s. Set `model: ""` for template-only reports.
+
+**TH-08 (prompt injection):** comments are removed with the Go scanner before the source reaches the prompt; string literals are kept intact. The system prompt treats all source as untrusted data, and the facts section never contains model text. Model prose is made inert before rendering: no raw HTML, no links or images, control and bidi characters removed. Snippets go in a fence longer than any backtick run they contain.
+
+**TH-14 / FR-F-40 (stored XSS):** `/autopsy/[id]` renders through `web/lib/markdown.ts`, a parser for the Medic's Markdown subset that outputs React elements, never `innerHTML`. Raw HTML stays text, only links that parse as `http(s)` survive, and images become their alt text. All pages also send `Content-Security-Policy: object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; img-src 'self' data:`, plus `nosniff` and `no-referrer`.
+
+**Tests:**
+- Go: 13 Medic unit tests.
+  - Comment stripping covers the T-25 fixture.
+  - The prompt never contains the injected text.
+  - The retry runs only on invalid output, and refusals and API errors go straight to the fallback.
+  - The request shape is checked against a fake API: model, `fallbacks`, beta header, JSON-schema `output_config`, `thinking` left unset.
+  - Rendering: links, the 8 KB cap with multibyte input, the T-24 MsgRun source section, neutralised T-53 model text, and fence escaping.
+  - Worker: FR-M-17 repeat, already-attached, and no retry after an on-chain rejection.
+- Web: 5 tests in `lib/markdown.test.ts`. T-53 payloads (`<script>`, `<img onerror>`, `javascript:`/`data:`/`vbscript:` links, tracking images, `<svg onload>`, `<iframe>`) produce no executable markup.
+
+**Live on gnodev:** realm-path attack (`abtestexploit.Drain`) → trip, log, publish → autopsy on-chain.
+- Run 1: attack h=5339, antibody #20, autopsy #5 at h=5348, 1.2 s after the job was queued.
+- Run 2: antibody #21, autopsy #6, 0.75 s after the job was queued.
+- Both ran the rule-based path because this machine has no Anthropic credentials. The `/autopsy/6` page rendered with working links and the CSP header.
+- Both test antibodies were retired and the vault reset; phase-2 still passes 44/44.
+
+**Open for Phase 5:**
+- An LLM run with real credentials, and T-25 end to end (needs an exploit realm with injection comments on-chain).
+- T-24 on-chain (needs a MsgRun attack on gnodev).
+- `/lab` with Adena, and `/adopt`.
+
+**Decisions** (binding):
+1. **The registry's own warning.** The registry's `Render` prints its own "AI-generated" warning on every autopsy, rule-based ones included. The deployed registry is immutable, so this stays; the autopsy body says which kind it is.
+2. **Autopsy-reuse cache is local.** The FR-M-17 map lives in `state/<net>/medic/byhash.json`. After a gnodev chain reset, delete `watcher/state/gnodev/medic/` along with `cursor.json`.

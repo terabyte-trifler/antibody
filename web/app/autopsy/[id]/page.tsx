@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { realmHref } from "@/components/antibody-table";
+import { Markdown } from "@/components/markdown";
 import { Panel, Tag } from "@/components/ui";
 import { getAutopsy } from "@/lib/data";
 import { shortAddr, shortPath } from "@/lib/format";
@@ -11,8 +12,9 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
   return { title: `Antibody · Autopsy #${(await params).id}` };
 }
 
-// Autopsy text comes from a reporter and quotes attacker source, so it is
-// rendered as plain text, never as HTML (FR-F-41). Rich Markdown is phase 5.
+// Autopsy text comes from a reporter and quotes attacker source: it goes
+// through the safe Markdown subset (no raw HTML, http(s) links only,
+// no images), never innerHTML (FR-F-40, T-53).
 export default async function Page({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const d = await getAutopsy(id);
@@ -46,11 +48,11 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
         </div>
       )}
       <Panel title="Report">
-        <pre className="whitespace-pre-wrap break-words font-sans text-sm leading-relaxed">{d.autopsy.markdown}</pre>
+        <Markdown source={d.autopsy.markdown} />
       </Panel>
       {d.autopsy.addenda.map((ad, i) => (
         <Panel key={i} title={`Addendum · block #${ad.height}`}>
-          <pre className="whitespace-pre-wrap break-words font-sans text-sm">{ad.markdown}</pre>
+          <Markdown source={ad.markdown} />
         </Panel>
       ))}
       {d.network.gnoweb && (

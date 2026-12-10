@@ -59,6 +59,13 @@ func main() {
 		}
 	}()
 	log.Info("http", "listen", cfg.Listen)
+	if m := w.MedicWorker(); m != nil {
+		go func() {
+			if err := m.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+				log.Error("medic", "err", err)
+			}
+		}()
+	}
 
 	if err := w.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
 		log.Error("run", "err", err)

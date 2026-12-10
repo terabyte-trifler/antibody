@@ -22,6 +22,7 @@ import (
 	"github.com/terabyte-trifler/antibody/watcher/internal/cursor"
 	"github.com/terabyte-trifler/antibody/watcher/internal/detect"
 	"github.com/terabyte-trifler/antibody/watcher/internal/feed"
+	"github.com/terabyte-trifler/antibody/watcher/internal/medic"
 	"github.com/terabyte-trifler/antibody/watcher/internal/policy"
 	"github.com/terabyte-trifler/antibody/watcher/srchash"
 )
@@ -314,28 +315,11 @@ func (w *Watcher) retry(s *chain.Signer, pkg, fn string, args ...string) (chain.
 	return r, err
 }
 
-// Job is what the Medic reads (FR-W-20 step 4).
-type Job struct {
-	AntibodyID   string            `json:"antibodyID"`
-	Victim       string            `json:"victim"`
-	Code         string            `json:"code"`
-	RuleID       string            `json:"ruleID"`
-	Detail       string            `json:"detail"`
-	Signer       string            `json:"signer"`
-	CallerPath   string            `json:"callerPath"`
-	SourceHash   string            `json:"sourceHash"`
-	AttackTx     string            `json:"attackTx"`
-	AttackHeight int64             `json:"attackHeight"`
-	Lab          bool              `json:"lab"`
-	RunFiles     map[string]string `json:"runFiles,omitempty"`
-	QueuedAt     string            `json:"queuedAt"`
-}
-
 func (w *Watcher) queueAutopsy(id string, sig detect.Signal, signer, hash string, tx chain.Tx, run *std.MemPackage, h int64) error {
 	if id == "" {
 		return errors.New("publish returned no antibody id")
 	}
-	j := Job{AntibodyID: id, Victim: sig.Victim, Code: sig.Code, RuleID: sig.Rule, Detail: sig.Detail, Signer: signer,
+	j := medic.Job{AntibodyID: id, Victim: sig.Victim, Code: sig.Code, RuleID: sig.Rule, Detail: sig.Detail, Signer: signer,
 		CallerPath: sig.CallerPath, SourceHash: hash, AttackTx: tx.Hash, AttackHeight: h, Lab: w.realms[sig.Victim].Lab,
 		QueuedAt: time.Now().UTC().Format(time.RFC3339)}
 	if run != nil {

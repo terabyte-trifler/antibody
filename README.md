@@ -56,6 +56,10 @@ scripts/test/phase2.sh gnodev
 # Watcher (stop it before running the test scripts above)
 (cd watcher && go build -o ../build/bin/watcher ./cmd/watcher)
 (cd watcher && WATCHER_PASSWORD=devpass ../build/bin/watcher -config config/gnodev.yaml -live)
+# The AI Medic runs inside the watcher (medic: in the YAML). It needs Claude
+# credentials: `ant auth login` or ANTHROPIC_API_KEY; without them it attaches
+# rule-based autopsies. Preview one job without attaching it:
+(cd watcher && go build -o ../build/bin/medic ./cmd/medic && ../build/bin/medic -config config/gnodev.yaml -job state/gnodev/medic/done/<id>.json)
 
 # 3. Mission Control against the local chain (omit the variable for mock data)
 cd web && npm install && NEXT_PUBLIC_NETWORK=gnodev npm run dev   # live feed streams from the watcher on :8787

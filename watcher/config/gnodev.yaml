@@ -21,3 +21,11 @@ allowlist:
 lab:
   reset_blocks: 20
 source_hash: true
+medic:
+  enabled: true
+  model: claude-opus-5-5   # "" = rule-based only; key from ANTHROPIC_API_KEY or `ant auth login`
+  effort: medium
+  timeout_s: 45
+  gnoweb: http://127.0.0.1:8888
+  explorer_tx: "http://127.0.0.1:26657/tx?hash={hash}"
+  web: http://localhost:3000

@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/gnolang/gno/gno.land/pkg/gnoclient"
 	"github.com/gnolang/gno/gno.land/pkg/sdk/vm"
@@ -129,6 +130,7 @@ func (c *Client) JSON(pkg, expr string, v any) (int64, error) {
 
 // Signer sends MsgCalls with one keybase key.
 type Signer struct {
+	mu        sync.Mutex // one in-flight sequence at a time: watcher and Medic share the key
 	gc        *gnoclient.Client
 	Addr      string
 	gasFee    string
@@ -165,6 +167,8 @@ var ErrDeliver = errors.New("deliver failed")
 
 // Call sends pkg.fn(args...) and waits for it to land in a block.
 func (s *Signer) Call(pkg, fn string, args ...string) (Result, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	msg := vm.MsgCall{Caller: mustAddr(s.Addr), PkgPath: pkg, Func: fn, Args: args}
 	res, err := s.gc.Call(gnoclient.BaseTxCfg{GasFee: s.gasFee, GasWanted: s.gasWanted}, msg)
 	if res == nil {
