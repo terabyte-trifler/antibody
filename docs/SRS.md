@@ -1254,3 +1254,25 @@ The Medic is `watcher/internal/medic`, run in-process by the watcher when `medic
 - The CSP `frame-ancestors 'none'` blocked an iframe, which confirms the header is live.
 - The only remaining dev-overlay issues come from browser extensions. `<body>` gets `suppressHydrationWarning` because extensions edit its class.
 - The 375 px width check (FR-F-42) was reviewed in code, not measured: the automation window could not be resized. Long paths now wrap.
+
+### C.9 Phase 6: Onyx deploy, gas, hosting (10 Dec 2026)
+
+- **Packs on Onyx.** `packs/vault`, `packs/grc20` and `packs/escrow` were added to `scripts/packages.txt` and deployed, together with the TEST ONLY benchmark realm `r/<ns>/abbench`. Addpkg gas was 4.7M to 6.5M each.
+- **T-40 (NFR-01 not met).** Guarded withdraw 11,004,900 gas against 3,390,599 plain on Onyx (+224.6%). Per-feature costs are in the README. The registry subscription, about 4.2M, dominates and seems to come from loading the registry realm's objects. One attempt, moving the nesting depth into a separate object, cost more gas and was dropped. Reducing the cost needs a `/v2` package (a slim blocklist realm or a per-block cache). This is an open decision.
+- **T-35 on Onyx, with the Medic.** The run started with `abtestexploit.Drain`.
+  - **Timeline:**
+    - h=1763287: signal
+    - h=1763289: trip, logtrip and the publish of antibody #9 (all 5.6 s after the signal)
+    - h=1763291: autopsy #4 attached (5.7 s end to end, analyze 1.7 s)
+  - **Medic mode:** rule-based, because there are no Claude credentials.
+  - **Earlier autopsy:** the backlog job for antibody #8 was attached as autopsy #3.
+  - **Cleanup:** antibody #9 was retired and the vault was unpaused and marked active.
+- **T-50.**
+  - `next build` passes with `NEXT_PUBLIC_NETWORK=onyx`.
+  - `scripts/test/web.sh` covers every page, the missing-autopsy page, the unknown-realm page, `/api/lab` and the CSP header. Against `next start` on Onyx it passed 10/10, with the dashboard in 1.6 s and other pages in 0.4 to 0.7 s.
+  - Lighthouse has not been run yet.
+- **Hosting.** `watcher/Dockerfile` (multi-stage, non-root, no secrets) and `WATCHER_*` environment overrides (unit-tested). The image was built and run against Onyx and `/healthz` reported ok.
+- **Open.**
+  - Choose a public host for the watcher and get Vercel access for Mission Control.
+  - T-52 (manual run with a fresh Adena wallet) needs the user's lab and exploit realms.
+  - A real Claude run of the Medic needs credentials.

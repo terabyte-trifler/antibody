@@ -2,7 +2,7 @@
 
 An opt-in immune system for Gno.land realms. When one realm is attacked, the guard reverts the exploit, every subscribed realm becomes immune within seconds, and an AI-written autopsy is published on-chain from the attacker's own source.
 
-> Status: **Phase 2 (registry) done and live on Onyx** ([on-chain dashboard](https://onyx.testnets.gno.land/r/g1sj8xzw3sg9d4ejp8vtwgqfz2pq2x085g2gjp9e/registry)) in the build for the Gnome Tavern hackathon. The spec is [`docs/SRS.md`](docs/SRS.md); progress is tracked in its Appendix C.
+> Status: **Phases 1–5 done; guard, packs, registry and watcher live on Onyx** ([on-chain dashboard](https://onyx.testnets.gno.land/r/g1sj8xzw3sg9d4ejp8vtwgqfz2pq2x085g2gjp9e/registry)) in the build for the Gnome Tavern hackathon. The spec is [`docs/SRS.md`](docs/SRS.md); progress is tracked in its Appendix C.
 
 ## Protect your realm
 
@@ -75,6 +75,51 @@ Keys live in `.keys/` (gitignored). Fund `onyx-ns`, `onyx-nsb`, `onyx-watcher` a
 scripts/gate.sh onyx      # day-1 gate on the real testnet
 scripts/deploy.sh onyx    # every package in scripts/packages.txt, waits for "live"
 ```
+
+## Gas cost of the guard (T-40)
+
+`scripts/bench.sh <network>` compares the same share-ledger withdraw in the TEST ONLY realm `r/<ns>/abbench`. One version runs plain. The other runs under `Shield.Guard` with 3 invariants (`vault-solvency`, `vault-backing`, `ledger-sum`), 1 meter and 1 subscription to `registry.IsBlocked`. The numbers come from `gnokey -simulate only` medians over 5 runs, after one warm-up call of each.
+
+| Network | Plain withdraw | Guarded withdraw | Overhead |
+|---|---:|---:|---:|
+| Onyx (`onyx-1`, 10 Dec 2026) | 3,390,599 gas | 11,004,900 gas | +7,614,301 gas (+224.6%) |
+| gnodev v1.8.1 | 3,390,733 gas | 13,227,415 gas | +9,836,682 gas (+290.1%) |
+
+**This misses the SRS target (NFR-01: at most 20% extra gas).** Measuring each feature separately on gnodev shows where the gas goes:
+
+| Added on top of a plain withdraw | Extra gas |
+|---|---:|
+| `Guard` with no checks (breaker state, caller lookup, depth) | about 0.2M to 0.5M |
+| 3 invariants | about 0.9M |
+| 1 meter (`Add` plus the window sum) | about 1.4M |
+| 1 registry subscription (a cross-realm `IsBlocked` call) | about 4.2M |
+
+The subscription costs the most. The same lookup against a five-entry realm costs only about 1.15M, so most of the subscription cost seems to come from loading the large registry realm's objects, not from the two avl lookups. Possible fixes:
+- a slimmer blocklist realm for the guard to read
+- a per-block cache in the Shield
+
+Both are for `/v2`: deployed code is immutable.
+
+## Hosting the watcher
+
+`watcher/Dockerfile` builds a static image (about 88 MB, non-root, config baked in from `watcher/config/`). No keys or passwords are baked in.
+- **Keybase:** mount it read-write at `/keys`; gnokey takes a lock file. It must hold only the reporter and lab keys, never the namespace keys or mnemonics.
+- **Password:** give it through `WATCHER_PASSWORD_FILE`.
+- **Claude credentials:** give the Medic `ANTHROPIC_API_KEY`. Without it, the Medic attaches rule-based autopsies.
+- **Environment overrides:** set `WATCHER_ORIGINS` to the Mission Control origin(s), comma-separated, so the SSE feed is allowed. `WATCHER_LISTEN`, `WATCHER_RPC`, `WATCHER_KEY_HOME` and `WATCHER_STATE_DIR` override the YAML in the same way.
+
+```bash
+docker build -t antibody-watcher watcher/
+docker run -d -v /path/to/watcher-keys:/keys -v antibody-state:/state \
+  -e WATCHER_PASSWORD_FILE=/keys/password -e ANTHROPIC_API_KEY \
+  -e WATCHER_ORIGINS=https://<app>.vercel.app -p 8787:8787 antibody-watcher
+```
+
+Mission Control deploys as a Next.js app with root directory `web` and these environment variables:
+- `NEXT_PUBLIC_NETWORK=onyx`
+- `NEXT_PUBLIC_WATCHER_URL=<public https URL of the watcher>`
+
+Smoke-test any deployment with `scripts/test/web.sh onyx <url>` (T-50).
 
 ## TEST ONLY
 

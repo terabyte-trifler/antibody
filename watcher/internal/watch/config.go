@@ -74,6 +74,7 @@ func LoadConfig(path string) (*Config, error) {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	dir := filepath.Dir(path)
+	envOverrides(c)
 	for _, p := range []*string{&c.KeyHome, &c.PasswordFile, &c.StateDir} {
 		if *p != "" && !filepath.IsAbs(*p) {
 			*p = filepath.Join(dir, *p)
@@ -109,4 +110,29 @@ func (c *Config) Password() (string, error) {
 		return strings.TrimRight(string(b), "\r\n"), nil
 	}
 	return "", fmt.Errorf("no password: set %s or password_file", c.PasswordEnv)
+}
+
+// envOverrides lets a container set host-specific values without editing
+// the YAML: WATCHER_LISTEN, WATCHER_ORIGINS (comma-separated),
+// WATCHER_KEY_HOME, WATCHER_STATE_DIR, WATCHER_PASSWORD_FILE, WATCHER_RPC.
+// Keys and passwords still never live in config or the image.
+func envOverrides(c *Config) {
+	set := func(dst *string, env string) {
+		if v := os.Getenv(env); v != "" {
+			*dst = v
+		}
+	}
+	set(&c.Listen, "WATCHER_LISTEN")
+	set(&c.KeyHome, "WATCHER_KEY_HOME")
+	set(&c.StateDir, "WATCHER_STATE_DIR")
+	set(&c.PasswordFile, "WATCHER_PASSWORD_FILE")
+	set(&c.RPC, "WATCHER_RPC")
+	if v := os.Getenv("WATCHER_ORIGINS"); v != "" {
+		c.Origins = nil
+		for _, o := range strings.Split(v, ",") {
+			if o = strings.TrimSpace(o); o != "" {
+				c.Origins = append(c.Origins, o)
+			}
+		}
+	}
 }
