@@ -2,7 +2,7 @@
 
 An opt-in immune system for Gno.land realms. When one realm is attacked, the guard reverts the exploit, every subscribed realm becomes immune within seconds, and an AI-written autopsy is published on-chain from the attacker's own source.
 
-> Status: **Phase 2 (registry) done** in the build for the Gnome Tavern hackathon. The spec is [`docs/SRS.md`](docs/SRS.md); progress is tracked in its Appendix C.
+> Status: **Phase 2 (registry) done and live on Onyx** ([on-chain dashboard](https://onyx.testnets.gno.land/r/g1sj8xzw3sg9d4ejp8vtwgqfz2pq2x085g2gjp9e/registry)) in the build for the Gnome Tavern hackathon. The spec is [`docs/SRS.md`](docs/SRS.md); progress is tracked in its Appendix C.
 
 ## Protect your realm
 

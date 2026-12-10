@@ -1049,8 +1049,8 @@ Evidence:
 | FR-R-23 immutable autopsy + addenda (S) | Done |
 | FR-R-30..34 Render home, realms, antibodies, trips, realm/<path> (S) | Done; gnoweb Markdown only, table/code text sanitized |
 | FR-R-35, 36 JSON getters with height envelope | Done; validated against the web zod schemas on a live chain |
-| FR-R-16 source-hash matching (S) | **Not done**; first on the cut list. `sourceHash` is stored and shown so the Medic can fill it later |
-| FR-R-04 per-realm reporter allowlist (C) | Not done |
+| FR-R-16 source-hash matching (S) | Done (see C.5) |
+| FR-R-04 per-realm reporter allowlist (C) | Done (see C.5) |
 
 Evidence:
 - `gno test`: 8 registry tests (T-15, T-16, T-17, T-19, enrolment, trips/autopsy, Render, admin).
@@ -1080,4 +1080,48 @@ Evidence:
 7. **gnodev** now preloads `gno.land/p/nt/avl/v0` (`scripts/gnodev.sh`), matching Onyx genesis.
 8. **Test gotcha:** `testing.SetRealm` affects only the calling frame, so tests call it inline, not through a helper.
 9. **Feed fallback.** Until the watcher's SSE stream exists, Mission Control rebuilds the feed from on-chain trips and antibodies and shows "Live feed offline" (FR-F-05).
+
+### C.5 Registry extras and first Onyx deploy (10 Dec 2026)
+
+**FR-R-16 source-hash matching (T-22).**
+- `PublishVariant(cur, parentID, deployer, newPath, sourceHash)`:
+  - reporter only; the hash must equal a live parent's
+  - the variant inherits the parent's victim, rule, severity, sandbox expiry and evidence tx, and records `parentID`
+  - idempotent per (parent, path)
+  - the copy is blocked by path and by deployer address before it attacks
+- `FindBySourceHash` returns the oldest live antibody for a hash; FR-M-17 autopsy reuse needs this too.
+- `SourceHashesJSON` gives the watcher (FR-W-34) its match set.
+- The hasher lives in `watcher/srchash` (Go module `watcher/`, also used by the Medic for FR-M-15). It hashes a package directory, or a deployed package through `vm/qfile`. The hash is `ast1:` plus SHA-256 over the token stream, where:
+  - local identifiers are renamed in order of first use
+  - literal values, comments, whitespace and file names/order are ignored
+  - keywords, predeclared Gno names, import paths and selectors on imports are kept
+- TEST ONLY fixtures `r/<ns-b>/abtestexploit` and `abtestexploitcopy` hash equal on chain.
+
+**FR-R-04 per-realm reporters.**
+- `TrustReporter` and `UntrustReporter` are callable by the realm owner or the admin; at most 10 reporters per realm.
+- A non-empty list limits who may write about that realm: Publish, PublishVariant, LogTrip, CountBlocked, MarkActive, AttachAutopsy and AddAddendum.
+- An empty list means every registry reporter.
+- Realms JSON gains `reporters[]`; antibody JSON gains `parentID`.
+
+**Onyx deploy.** Live as of h=1753877:
+- `p/<ns>/antibody/jsonw` and `p/<ns>/antibody`
+- `r/<ns>/registry` and `r/<ns>/abtestvault`
+- `r/<ns-b>/abtestexploit` and `abtestexploitcopy`
+
+Here `<ns>` is g1sj8xzw3sg9d4ejp8vtwgqfz2pq2x085g2gjp9e and `<ns-b>` is g1ck0kg3qr5ljfzy6nn4g50xye8umeqgqteeexcv.
+
+| Check | gnodev | Onyx |
+|---|---|---|
+| `phase1.sh` | 15/15 | 15/15 |
+| `phase2.sh` (44 checks, incl. T-22 and FR-R-04) | PASS, re-runnable | PASS on the 2nd run; the 1st had one unrecorded transient tx error on "republish is idempotent" (the error capture is now fixed to show the node's message) |
+| web live contract tests | 14/14 | 14/14 |
+| Mission Control with `NEXT_PUBLIC_NETWORK=onyx` | – | renders live registry data |
+
+Also public at https://onyx.testnets.gno.land/r/g1sj8xzw3sg9d4ejp8vtwgqfz2pq2x085g2gjp9e/registry.
+
+**Decisions** (binding):
+
+1. **Deployed code is immutable.** A change to the guard package or the registry API needs a new path (e.g. `p/<ns>/antibody/v2`, `r/<ns>/registry/v2`), and the old registry's data stays where it is. Later phases add new realms and keep these APIs.
+2. **The registry addpkg needs about 52M gas** (43M on Onyx), over the 50M call limit. `deploy.sh` uses `ADDPKG_GAS_WANTED=200000000` (Onyx block MaxGas is 3B; fee 0.2 GNOT).
+3. **Allowlists gate writes, not reads.** `IsBlocked` keeps the 3-argument `BlockCheck` signature, so a realm's allowlist decides who may write about it, not which antibodies it honours.
 

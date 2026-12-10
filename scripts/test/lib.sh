@@ -10,7 +10,7 @@ call() { # call <key> <pkg> <func> [args...] -> prints "OK" or the ANTIBODY/anti
 	if echo "$out" | grep -q "^OK!"; then echo OK; return; fi
 	local m
 	m=$(echo "$out" | grep -oE "(ANTIBODY:[A-Z]+:[^ \"]*|antibody: [a-z: ]+|registry: [a-z: ]+|abtest[a-z]+: [a-z ]+)" | head -1)
-	[ -n "$m" ] && echo "$m" || echo "OTHER: $(echo "$out" | grep -m1 -E "Data:|error|Error" | tr -s ' ' | cut -c1-160)"
+	[ -n "$m" ] && echo "$m" || echo "OTHER: $({ echo "$out" | grep -m1 -E "Data:|log:"; echo "$out" | grep -m1 -iE "error"; } | head -1 | tr -s ' ' | cut -c1-200)"
 }
 expect() { # expect <name> <want-substring> <got>
 	if [[ $3 == *"$2"* ]]; then printf '  PASS %-46s %s\n' "$1" "$3"; else printf '  FAIL %-46s got %q want %q\n' "$1" "$3" "$2"; fails=$((fails+1)); fi
