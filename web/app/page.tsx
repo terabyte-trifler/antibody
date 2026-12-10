@@ -1,9 +1,11 @@
+import Link from "next/link";
 import { BlockTicker } from "@/components/block-ticker";
 import { LiveFeed } from "@/components/live-feed";
+import { AntibodyTable } from "@/components/antibody-table";
 import { RealmCard } from "@/components/realm-card";
 import { Panel, Tag } from "@/components/ui";
 import { getDashboard } from "@/lib/data";
-import { shortAddr, shortPath } from "@/lib/format";
+import { shortPath } from "@/lib/format";
 import { paths } from "@/lib/network";
 
 export const revalidate = 5; // FR-F-03
@@ -59,39 +61,8 @@ export default async function MissionControl() {
             </div>
           </Panel>
 
-          <Panel title="Latest antibodies">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="text-xs text-muted">
-                  <tr>
-                    <th className="pb-2 pr-4 font-medium">#</th>
-                    <th className="pb-2 pr-4 font-medium">Caller</th>
-                    <th className="pb-2 pr-4 font-medium">Victim</th>
-                    <th className="pb-2 pr-4 font-medium">Rule</th>
-                    <th className="pb-2 pr-4 font-medium">Severity</th>
-                    <th className="pb-2 font-medium">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="font-mono text-xs">
-                  {d.antibodies.map((a) => (
-                    <tr key={a.id} className="border-t border-line">
-                      <td className="py-2 pr-4">{a.id}</td>
-                      <td className="py-2 pr-4">
-                        {shortAddr(a.callerAddr)}
-                        {a.callerPath && <div className="text-muted">{shortPath(a.callerPath)}</div>}
-                      </td>
-                      <td className="py-2 pr-4">{shortPath(a.victim)}</td>
-                      <td className="py-2 pr-4">{a.ruleID}</td>
-                      <td className="py-2 pr-4">{a.severity}</td>
-                      <td className="space-x-1 py-2">
-                        <span className={a.status === "active" ? "text-accent" : "text-muted"}>{a.status}</span>
-                        {a.sandbox && <Tag tone="warn">sandbox · exp #{a.expiresAt}</Tag>}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+          <Panel title="Latest antibodies" action={<Link className="text-xs text-accent underline" href="/antibodies">All</Link>}>
+            <AntibodyTable items={d.antibodies.slice(0, 10)} txUrl={d.network.explorerTx} />
           </Panel>
         </div>
 

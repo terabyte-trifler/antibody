@@ -1,3 +1,4 @@
+import Link from "next/link";
 import type { ProtectedRealm, ShieldStatus } from "@/lib/types";
 import { shortPath } from "@/lib/format";
 import { MeterBar, StateBadge, Tag } from "./ui";
@@ -11,7 +12,11 @@ export function RealmCard({ realm, status }: { realm: ProtectedRealm; status?: S
     <article className={`rounded-lg border bg-panel p-4 ${paused ? "border-bad/60" : "border-line"}`}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h3 className="font-semibold">{realm.name}</h3>
+          <h3 className="font-semibold">
+            <Link className="hover:text-accent" href={`/realms/${realm.path}`}>
+              {realm.name}
+            </Link>
+          </h3>
           <p className="truncate font-mono text-xs text-muted" title={realm.path}>
             {shortPath(realm.path)}
           </p>

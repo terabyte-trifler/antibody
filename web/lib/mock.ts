@@ -3,7 +3,7 @@
 // mock cannot drift from SRS 11.4.
 import { z } from "zod";
 import { getNetwork, paths } from "./network";
-import { Antibody, FeedEvent, ProtectedRealm, ShieldStatus, Stats, Trip } from "./types";
+import { Autopsy, Antibody, FeedEvent, ProtectedRealm, ShieldStatus, Stats, Trip } from "./types";
 
 const n = getNetwork();
 const p = paths(n);
@@ -85,3 +85,10 @@ export const mockFeed: FeedEvent[] = [
   ev("trip", 18_409),
   ev("signal", 18_408),
 ];
+
+export const mockAutopsies = z.array(Autopsy).parse([
+  {
+    id: "2", antibodyID: "2", model: "rule-based", promptVersion: "medic-v0", createdAt: 18_412, addenda: [],
+    markdown: "## Summary\nTEST ONLY mock autopsy: a withdraw path rounded shares down, so a call could take value without burning shares.\n\n## Suggested fix\nRound shares to burn up, and reject zero-share withdrawals.",
+  },
+]);

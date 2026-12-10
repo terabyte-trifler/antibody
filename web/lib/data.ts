@@ -6,8 +6,8 @@
 import { z } from "zod";
 import { GnoClient } from "./gno";
 import { getNetwork, paths, type Network } from "./network";
-import { MOCK_HEIGHT, mockAntibodies, mockFeed, mockRealms, mockStats, mockStatus, mockTrips } from "./mock";
-import { Antibody, FeedEvent, page, ProtectedRealm, ShieldStatus, Stats, Trip } from "./types";
+import { MOCK_HEIGHT, mockAntibodies, mockAutopsies, mockFeed, mockRealms, mockStats, mockStatus, mockTrips } from "./mock";
+import { Antibody, Autopsy, FeedEvent, page, ProtectedRealm, ShieldStatus, Stats, Trip } from "./types";
 
 export interface Dashboard {
   network: Network;
@@ -91,4 +91,93 @@ export function feedFromChain(trips: Trip[], antibodies: Antibody[]): FeedEvent[
     }
   }
   return ev.sort((x, y) => y.height - x.height).slice(0, 20);
+}
+
+// ---- per-page loaders (FR-F-11, FR-F-12) --------------------------------------
+
+function client(network: Network) {
+  return new GnoClient(network.rpc, { next: { revalidate: 5 } } as RequestInit);
+}
+const isMock = (n: Network) => n.name === "mock" || !n.rpc;
+
+export interface AntibodyPage {
+  network: Network;
+  height: number;
+  page: number;
+  total: number;
+  pageSize: number;
+  items: Antibody[];
+}
+
+export const PAGE_SIZE = 50; // registry PageSize
+
+export async function getAntibodies(pageNo: number): Promise<AntibodyPage> {
+  const network = getNetwork();
+  if (isMock(network)) {
+    return { network, height: MOCK_HEIGHT, page: 0, total: mockAntibodies.length, pageSize: PAGE_SIZE, items: mockAntibodies };
+  }
+  const r = await client(network).json(paths(network).registry, `ListAntibodiesJSON(${pageNo})`, page(Antibody));
+  return { network, height: r.height, page: r.data.page, total: r.data.total, pageSize: PAGE_SIZE, items: r.data.items };
+}
+
+export interface RealmDetail {
+  network: Network;
+  height: number;
+  realm: ProtectedRealm | null;
+  status?: ShieldStatus;
+  trips: Trip[];
+  antibodies: Antibody[];
+}
+
+/** One realm: registry record, live Shield status, its trips and antibodies (newest page). */
+export async function getRealmDetail(path: string): Promise<RealmDetail> {
+  const network = getNetwork();
+  if (isMock(network)) {
+    return {
+      network, height: MOCK_HEIGHT, realm: mockRealms.find((r) => r.path === path) ?? null, status: mockStatus[path],
+      trips: mockTrips.filter((t) => t.victim === path), antibodies: mockAntibodies.filter((a) => a.victim === path),
+    };
+  }
+  const c = client(network);
+  const reg = paths(network).registry;
+  const [realms, trips, abs] = await Promise.all([
+    c.json(reg, "RealmsJSON()", z.array(ProtectedRealm)),
+    c.json(reg, "ListTripsJSON(0)", page(Trip)),
+    c.json(reg, "ListAntibodiesJSON(0)", page(Antibody)),
+  ]);
+  const realm = realms.data.find((r) => r.path === path) ?? null;
+  let status: ShieldStatus | undefined;
+  if (realm) {
+    try {
+      status = (await c.json(path, "StatusJSON()", ShieldStatus)).data;
+    } catch {
+      status = undefined;
+    }
+  }
+  return {
+    network, height: realms.height, realm, status,
+    trips: trips.data.items.filter((t) => t.victim === path),
+    antibodies: abs.data.items.filter((a) => a.victim === path),
+  };
+}
+
+export interface AutopsyDetail {
+  network: Network;
+  autopsy: Autopsy | null;
+  antibody: Antibody | null;
+}
+
+export async function getAutopsy(id: string): Promise<AutopsyDetail> {
+  const network = getNetwork();
+  if (isMock(network)) {
+    const autopsy = mockAutopsies.find((a) => a.id === id) ?? null;
+    return { network, autopsy, antibody: mockAntibodies.find((a) => a.id === autopsy?.antibodyID) ?? null };
+  }
+  if (!/^[0-9]{1,10}$/.test(id)) return { network, autopsy: null, antibody: null };
+  const c = client(network);
+  const reg = paths(network).registry;
+  const au = await c.json(reg, `GetAutopsyJSON("${id}")`, Autopsy.nullable());
+  if (!au.data) return { network, autopsy: null, antibody: null };
+  const ab = await c.json(reg, `GetAntibodyJSON("${au.data.antibodyID}")`, Antibody.nullable());
+  return { network, autopsy: au.data, antibody: ab.data };
 }
