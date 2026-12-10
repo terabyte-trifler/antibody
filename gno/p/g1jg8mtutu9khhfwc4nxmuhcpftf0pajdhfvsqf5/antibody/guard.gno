@@ -1,6 +1,10 @@
 package antibody
 
-import "strconv"
+import (
+	"chain"
+	"chain/runtime"
+	"strconv"
+)
 
 const (
 	resultUnchecked = "unchecked"
@@ -20,8 +24,10 @@ type invariant struct {
 // Guard runs fn under the Shield (FR-G-10). Pass 0 and the adopting realm's
 // own cur as rlm, so rlm.Previous() is the caller being checked. In order it:
 //
-//  1. rejects with PAUSED unless the Shield is Active,
+//  1. rejects with PAUSED unless the Shield is Active and any external
+//     Breaker (SetBreaker) is not paused,
 //  2. rejects with BLOCKED if the caller matches a subscribed antibody,
+//     unless the caller is a trusted realm (TrustCaller, FR-G-15),
 //  3. runs fn,
 //  4. evaluates every enabled invariant in registration order, rejecting
 //     with INVARIANT at the first failure (FR-G-21),
@@ -30,15 +36,23 @@ type invariant struct {
 //
 // A rejection panics, which reverts every state change fn made (SRS C-2).
 // Nested guarded calls inside fn skip steps 1, 2, 4 and 5; the outermost
-// Guard checks once on exit (FR-G-14).
+// Guard checks once on exit (FR-G-14). Trusted callers skip only step 2:
+// invariants and meters always apply.
 func (s *Shield) Guard(_ int, rlm realm, fn func()) {
 	outer := s.depth == 0
+	var addr address
+	var path string
 	if outer {
 		if s.state != Active {
 			reject(CodePaused, "breaker", s.state.String()+": "+s.lastTripReason)
 		}
-		addr, path := callerOf(0, rlm)
-		s.checkBlocked(addr, path)
+		if s.breaker != nil && s.breaker.IsPaused() {
+			reject(CodePaused, "external-breaker", "delegated breaker is paused")
+		}
+		addr, path = callerOf(0, rlm)
+		if !s.isTrusted(path) {
+			s.checkBlocked(addr, path)
+		}
 	}
 
 	s.depth++
@@ -55,7 +69,7 @@ func (s *Shield) Guard(_ int, rlm realm, fn func()) {
 			continue
 		}
 		if !inv.check() {
-			reject(CodeInvariant, inv.id, "post-call check failed")
+			s.rejectSignal(CodeInvariant, inv.id, "post-call check failed", addr, path)
 		}
 		inv.last = resultPass
 	}
@@ -64,7 +78,7 @@ func (s *Shield) Guard(_ int, rlm realm, fn func()) {
 			continue
 		}
 		if used, over := m.usage(); over {
-			reject(CodeRate, m.id, "used="+strconv.FormatInt(used, 10)+" limit="+strconv.FormatInt(m.limit, 10))
+			s.rejectSignal(CodeRate, m.id, "used="+strconv.FormatInt(used, 10)+" limit="+strconv.FormatInt(m.limit, 10), addr, path)
 		}
 	}
 }
@@ -93,6 +107,26 @@ func (s *Shield) checkBlocked(addr address, path string) {
 			reject(CodeBlocked, id, "caller "+addr.String()+" matched registry "+sub.name)
 		}
 	}
+}
+
+// EventReject is the type of the event emitted before an attack-signal
+// rejection (FR-G-12).
+const EventReject = "AntibodyReject"
+
+// rejectSignal emits an AntibodyReject event, then panics (FR-G-12). Only
+// INVARIANT and RATE are attack signals. The panic reverts the transaction,
+// and Gno v1.8 drops events of failed transactions, so the watcher must
+// still parse the error string (FR-W-03); the event is for chains or
+// simulations that keep it.
+func (s *Shield) rejectSignal(code, rule, detail string, caller address, callerPath string) {
+	chain.Emit(EventReject,
+		"code", code,
+		"rule", rule,
+		"caller", caller.String(),
+		"callerPath", callerPath,
+		"height", strconv.FormatInt(runtime.ChainHeight(), 10),
+	)
+	reject(code, rule, detail)
 }
 
 // reject panics with the structured message of FR-G-11.
@@ -163,4 +197,39 @@ func mustSlug(id string) {
 			panic("antibody: id " + strconv.Quote(id) + " must use a-z, 0-9 and -")
 		}
 	}
+}
+
+// TrustCaller exempts a calling code realm from antibody (BLOCKED) checks,
+// for the realm's own helper realms (FR-G-15). Invariants, meters and the
+// pause switch still apply to it. Call from init, like Invariant.
+func (s *Shield) TrustCaller(realmPath string) {
+	if realmPath == "" {
+		panic("antibody: TrustCaller needs a realm path")
+	}
+	if !s.isTrusted(realmPath) {
+		s.trusted = append(s.trusted, realmPath)
+	}
+}
+
+// UntrustCaller removes a trusted realm. Owner only.
+func (s *Shield) UntrustCaller(_ int, rlm realm, realmPath string) {
+	s.mustOwner(0, rlm)
+	for i, p := range s.trusted {
+		if p == realmPath {
+			s.trusted = append(s.trusted[:i], s.trusted[i+1:]...)
+			return
+		}
+	}
+}
+
+func (s *Shield) isTrusted(path string) bool {
+	if path == "" {
+		return false // users and MsgRun are never trusted
+	}
+	for _, p := range s.trusted {
+		if p == path {
+			return true
+		}
+	}
+	return false
 }

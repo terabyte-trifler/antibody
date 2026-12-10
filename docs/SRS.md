@@ -1014,11 +1014,12 @@ Toolchain pinned to **gno v1.8.1-rc.1** (commit 296f29a), the version Onyx runs 
 | FR-G-20..24 invariants and meters, runtime enable/disable | Done; meters saturate instead of overflowing | T-11, T-13 |
 | FR-G-25, 26 `Status()`, `StatusJSON()` | Done; validated by the web zod schema against a live realm | web contract test |
 | FR-G-30..33 subscription, caller identity, local Ignore | Done | unit + on-chain |
-| FR-G-12 event before panic (S) | **Not done.** The panic reverts the event anyway, and the watcher reads the error string (Appendix C T-03) | — |
-| FR-G-15, 40 (C) | Not done (cut list) | — |
+| FR-G-12 event before panic (S) | Done: `AntibodyReject` (code, rule, caller, callerPath, height) emitted before INVARIANT/RATE panics. **Verified on gnodev (h=15): v1.8 drops events of failed txs**, both on-chain (`block_results` Events = null) and in `-simulate only` (`EVENTS: []`). The watcher therefore parses the error string (FR-W-03) | gnodev check |
+| FR-G-15 trusted caller realms (C) | Done: `TrustCaller(path)` at init, `UntrustCaller(0, cur, path)` owner only. Skips BLOCKED only; users and MsgRun are never trusted; invariants, meters and pause still apply | unit |
+| FR-G-40 Breaker adapter (C) | Done: `Breaker{IsPaused(); Trip(reason)}`, `SetBreaker(b)`. Guard rejects `ANTIBODY:PAUSED:external-breaker:...`, Shield.Trip propagates, Status reports paused; unpausing the external breaker stays with its owner | unit |
 
 Evidence:
-- `gno test ./...`: 11 package tests.
+- `gno test ./...`: 13 package tests.
 - Filetests: T-01 with the real guard (a calling realm's `recover()` cannot keep the INVARIANT rejection).
 - `scripts/test/phase1.sh gnodev`: 18/18 on-chain checks against the TEST ONLY fixtures `r/<ns>/abtestvault` and `r/<ns>/abtestregistry`. These cover real revert, RATE across blocks, BLOCKED via a registry function stored at init and used in later txs, breaker roles, Render banner and StatusJSON.
 

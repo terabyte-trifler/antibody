@@ -39,8 +39,12 @@ type Status struct {
 
 // Status returns the current snapshot.
 func (s *Shield) Status() Status {
+	state := s.state
+	if state == Active && s.breaker != nil && s.breaker.IsPaused() {
+		state = Paused // a delegated breaker pauses the realm too (FR-G-40)
+	}
 	st := Status{
-		Name: s.name, State: s.state, Owner: s.owner, Guardian: s.guardian,
+		Name: s.name, State: state, Owner: s.owner, Guardian: s.guardian,
 		TripCount: s.tripCount, LastTripReason: s.lastTripReason, LastTripHeight: s.lastTripHeight,
 	}
 	for _, inv := range s.invariants {

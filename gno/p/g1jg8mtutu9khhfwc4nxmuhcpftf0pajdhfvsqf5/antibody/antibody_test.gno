@@ -332,3 +332,56 @@ func TestNewValidates(t *testing.T) {
 	mustPanic(t, "Owner", func() { New(Options{}) })
 	mustPanic(t, "Guardian", func() { New(Options{Owner: owner, Guardian: "nope"}) })
 }
+
+// FR-G-15: trusted helper realms skip antibody checks but never invariants.
+func TestTrustedCaller(t *testing.T) {
+	s := newShield()
+	const helper = "gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/vaulthelper"
+	ok := true
+	s.Invariant("ok", func() bool { return ok })
+	s.Subscribe("registry", func(addr address, path string, minSev int) (bool, string) { return true, "9" }, 1)
+	s.TrustCaller(helper)
+
+	s.Guard(0, asRealm(helper, user), func() {}) // trusted: BLOCKED skipped
+	mustPanic(t, "ANTIBODY:BLOCKED:9:", func() { s.Guard(0, asRealm(exploitPath, user), func() {}) })
+	mustPanic(t, "ANTIBODY:BLOCKED:9:", func() { s.Guard(0, asUser(user), func() {}) }) // users are never trusted
+	mustPanic(t, "ANTIBODY:INVARIANT:ok:", func() { s.Guard(0, asRealm(helper, user), func() { ok = false }) })
+	ok = true
+
+	mustPanic(t, "owner only", func() { s.UntrustCaller(0, asUser(guardian), helper) })
+	s.UntrustCaller(0, asUser(owner), helper)
+	mustPanic(t, "ANTIBODY:BLOCKED:9:", func() { s.Guard(0, asRealm(helper, user), func() {}) })
+	mustPanic(t, "realm path", func() { s.TrustCaller("") })
+}
+
+type fakeBreaker struct {
+	paused bool
+	trips  []string
+}
+
+func (b *fakeBreaker) IsPaused() bool     { return b.paused }
+func (b *fakeBreaker) Trip(reason string) { b.paused = true; b.trips = append(b.trips, reason) }
+
+// FR-G-40: a delegated breaker pauses guarded calls and receives trips.
+func TestExternalBreaker(t *testing.T) {
+	s := newShield()
+	b := &fakeBreaker{}
+	s.SetBreaker(b)
+	s.Guard(0, asUser(user), func() {})
+
+	b.paused = true // paused by its own owner, e.g. a KilnSwitch guardian
+	if !s.IsPaused() || s.Status().State != Paused {
+		t.Fatal("external pause must show as paused")
+	}
+	mustPanic(t, "ANTIBODY:PAUSED:external-breaker:", func() { s.Guard(0, asUser(user), func() {}) })
+	b.paused = false
+
+	s.Trip(0, asUser(guardian), "ANTIBODY:INVARIANT:x:y")
+	if len(b.trips) != 1 || b.trips[0] != "ANTIBODY:INVARIANT:x:y" {
+		t.Fatalf("trip must propagate to the breaker, got %v", b.trips)
+	}
+	s.Unpause(0, asUser(owner)) // own state only; the external breaker keeps its own rules
+	mustPanic(t, "ANTIBODY:PAUSED:external-breaker:", func() { s.Guard(0, asUser(user), func() {}) })
+	s.SetBreaker(nil)
+	s.Guard(0, asUser(user), func() {})
+}

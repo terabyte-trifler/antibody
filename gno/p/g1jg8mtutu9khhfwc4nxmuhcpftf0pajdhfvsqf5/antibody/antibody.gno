@@ -78,6 +78,16 @@ type Options struct {
 // Subscribe; a /p/ package cannot call a realm by string path.
 type BlockCheck func(addr address, realmPath string, minSeverity int) (blocked bool, antibodyID string)
 
+// Breaker is an external circuit breaker a Shield can delegate to, such as
+// a KilnSwitch or Bastion flag (FR-G-40). Guard rejects with PAUSED while
+// IsPaused is true, and Shield.Trip also calls Trip on it. Unpausing the
+// external breaker stays with its own owner and its own rules. Without a
+// Breaker, the Shield's own state machine is the breaker (FR-G-41).
+type Breaker interface {
+	IsPaused() bool
+	Trip(reason string)
+}
+
 type subscription struct {
 	name        string
 	check       BlockCheck
@@ -95,6 +105,8 @@ type Shield struct {
 	meters     []*Meter
 	subs       []*subscription
 	ignored    []string // antibody IDs locally overridden (FR-G-33)
+	trusted    []string // caller realm paths exempt from BLOCKED (FR-G-15)
+	breaker    Breaker  // optional external breaker (FR-G-40)
 
 	tripCount      int
 	lastTripReason string
@@ -123,9 +135,15 @@ func (s *Shield) Guardian() address { return s.guardian }
 // State returns the breaker state.
 func (s *Shield) State() State { return s.state }
 
-// IsPaused reports whether guarded calls are currently rejected (FR-G-41:
-// the Shield is its own default breaker).
-func (s *Shield) IsPaused() bool { return s.state != Active }
+// IsPaused reports whether guarded calls are currently rejected: the
+// Shield's own state (FR-G-41) or a delegated Breaker (FR-G-40).
+func (s *Shield) IsPaused() bool {
+	return s.state != Active || (s.breaker != nil && s.breaker.IsPaused())
+}
+
+// SetBreaker delegates pausing to an external breaker as well (FR-G-40).
+// Call from init, like Invariant; nil removes it.
+func (s *Shield) SetBreaker(b Breaker) { s.breaker = b }
 
 // Name returns the display name.
 func (s *Shield) Name() string { return s.name }
@@ -168,6 +186,9 @@ func (s *Shield) Trip(_ int, rlm realm, reason string) {
 		if inv := s.findInvariant(id); inv != nil {
 			inv.last = resultFail
 		}
+	}
+	if s.breaker != nil {
+		s.breaker.Trip(s.lastTripReason)
 	}
 }
 
