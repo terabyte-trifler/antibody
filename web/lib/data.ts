@@ -7,6 +7,7 @@ import { z } from "zod";
 import { GnoClient } from "./gno";
 import { getNetwork, paths, type Network } from "./network";
 import { MOCK_HEIGHT, mockAntibodies, mockAutopsies, mockFeed, mockRealms, mockStats, mockStatus, mockTrips } from "./mock";
+import { isAddress, latestAutopsy, resetIn, visitorBlocks, type LabRealm, type LabState } from "./lab";
 import { Antibody, Autopsy, FeedEvent, page, ProtectedRealm, ShieldStatus, Stats, Trip } from "./types";
 
 export interface Dashboard {
@@ -180,4 +181,56 @@ export async function getAutopsy(id: string): Promise<AutopsyDetail> {
   if (!au.data) return { network, autopsy: null, antibody: null };
   const ab = await c.json(reg, `GetAntibodyJSON("${au.data.antibodyID}")`, Antibody.nullable());
   return { network, autopsy: au.data, antibody: ab.data };
+}
+
+/** Attack Lab state for an optional visitor address (FR-F-20..25). */
+export async function getLabState(addr = ""): Promise<LabState> {
+  const network = getNetwork();
+  const p = paths(network);
+  const labPaths = [p.labVault, p.labLend];
+  const visitor = isAddress(addr) ? addr : "";
+  if (isMock(network)) {
+    const lr = (path: string): LabRealm => {
+      const status = mockStatus[path] ?? null;
+      return { path, realm: mockRealms.find((r) => r.path === path) ?? null, status, resetIn: resetIn(status, MOCK_HEIGHT, network.lab.resetBlocks) };
+    };
+    return {
+      height: MOCK_HEIGHT, exploit: p.exploit, exploitDeployed: true, vault: lr(p.labVault), lend: lr(p.labLend),
+      visitor: visitor ? visitorBlocks(mockAntibodies, visitor, labPaths, MOCK_HEIGHT) : [],
+      latestAutopsyID: latestAutopsy(mockAntibodies, labPaths),
+    };
+  }
+  const empty = (path: string): LabRealm => ({ path, realm: null, status: null, resetIn: 0 });
+  const c = client(network);
+  try {
+    const [realms, abs, exploitDeployed] = await Promise.all([
+      c.json(p.registry, "RealmsJSON()", z.array(ProtectedRealm)),
+      c.json(p.registry, "ListAntibodiesJSON(0)", page(Antibody)),
+      c.file(p.exploit).then(() => true, () => false),
+    ]);
+    const h = realms.height;
+    const lr = async (path: string): Promise<LabRealm> => {
+      const realm = realms.data.find((r) => r.path === path) ?? null;
+      let status: ShieldStatus | null = null;
+      if (realm) {
+        try {
+          status = (await c.json(path, "StatusJSON()", ShieldStatus)).data;
+        } catch {
+          status = null;
+        }
+      }
+      return { path, realm, status, resetIn: resetIn(status, h, network.lab.resetBlocks) };
+    };
+    const [vault, lend] = await Promise.all([lr(p.labVault), lr(p.labLend)]);
+    return {
+      height: h, exploit: p.exploit, exploitDeployed, vault, lend,
+      visitor: visitor ? visitorBlocks(abs.data.items, visitor, labPaths, h) : [],
+      latestAutopsyID: latestAutopsy(abs.data.items, labPaths),
+    };
+  } catch (e) {
+    return {
+      height: 0, exploit: p.exploit, exploitDeployed: false, vault: empty(p.labVault), lend: empty(p.labLend),
+      visitor: [], latestAutopsyID: "", error: e instanceof Error ? e.message : String(e),
+    };
+  }
 }

@@ -1211,8 +1211,46 @@ The Medic is `watcher/internal/medic`, run in-process by the watcher when `medic
 **Open for Phase 5:**
 - An LLM run with real credentials, and T-25 end to end (needs an exploit realm with injection comments on-chain).
 - T-24 on-chain (needs a MsgRun attack on gnodev).
-- `/lab` with Adena, and `/adopt`.
+- `/lab` and `/adopt`: done in C.8.
 
 **Decisions** (binding):
 1. **The registry's own warning.** The registry's `Render` prints its own "AI-generated" warning on every autopsy, rule-based ones included. The deployed registry is immutable, so this stays; the autopsy body says which kind it is.
 2. **Autopsy-reuse cache is local.** The FR-M-17 map lives in `state/<net>/medic/byhash.json`. After a gnodev chain reset, delete `watcher/state/gnodev/medic/` along with `cursor.json`.
+
+### C.8 Attack Lab and Adopt pages (10 Dec 2026)
+
+**`/lab`** (FR-F-14, FR-F-20..25):
+- **Server page:** reads the lab state through `getLabState()`; the client runner polls `GET /api/lab?addr=` every 3 s.
+- **Wallet:** `lib/adena.ts` wraps the injected provider (API as documented at docs.adena.app/integrations):
+  - `AddEstablish` accepts `ALREADY_CONNECTED`.
+  - When the wallet is on another chain it calls `SwitchNetwork`, and on `UNADDED_NETWORK` adds the network with `AddNetwork` first.
+  - `DoContract` sends a single `/vm.m_call`.
+  - A reverted call is a normal result: the `ANTIBODY:<CODE>` line is parsed from the chain log, or from the whole response if there is no log.
+- **Steps (FR-F-21):** four, each shown with its tx link, block, blocks since the attack and seconds since the attack (FR-F-22).
+  - If Adena does not return a hash for a failed tx (its docs don't say whether it does), the attack's hash and height come from the watcher's `signal` event for the visitor's address.
+  - The trip, antibody and autopsy come from the SSE feed, or from the registry when the feed is offline.
+- **Paused lab vault (FR-F-23):** the page shows a countdown to the lab reset, `lastTripHeight + lab.resetBlocks - height`, plus a link to the latest lab autopsy.
+- **Blocked visitor (FR-F-24):** an active sandbox antibody shows its expiry height.
+- **Not ready:** a "Lab not ready on this network" panel says which piece is missing: the exploit realm is not deployed, a lab realm is not enrolled, or a lab realm lacks the `lab` flag.
+- **Targets (FR-F-25):** only the two preset paths (`paths().labVault`, `labLend`), never visitor input.
+
+**Interface the exploit realm must provide** (binding, FR-D-13): `func Attack(cur realm, target string)` in `gno.land/r/<ns>/exploit`. It must panic "TEST ONLY: target not allowlisted" for any target outside its allowlist. Override the function name with `NEXT_PUBLIC_LAB_EXPLOIT_FN`. The lab realms are `r/<ns>/labvault` and `r/<ns-b>/lablend`; enrol both, flag them with `SetLab`, and they must export `StatusJSON()`.
+
+**`/adopt`** (FR-F-15, FR-F-32):
+- **Inputs:** address (typed, or filled in from Adena), realm name and display name.
+- **Generated, each with a copy button:**
+  - the guarded realm skeleton, with this network's `p/<ns>/antibody` and `r/<ns>/registry` imports and the watcher as Guardian;
+  - the `gnokey` commands for addpkg, `Enroll` and an optional `TrustReporter`;
+  - an Adena-signed `Enroll`.
+- **Shell quoting:** the display name is single-quoted for the shell.
+- **The skeleton is tested:** `lib/adopt.test.ts` writes it into `gno/r/<ns>/zadoptcheck` and runs `gno test` with a filetest that expects `ANTIBODY:INVARIANT:non-negative`. I deliberately broke that expectation once and saw the test fail, so the step really runs.
+
+**Tests:** 13 new web tests: `lib/adena.test.ts` (connect, switch and add network, call parsing, lab state) and `lib/adopt.test.ts`. The web suite is now 25 passed, with 7 live tests skipped.
+
+**Browser check on gnodev:**
+- Both pages render.
+- With a fake `window.adena`, connect filled the owner into the generated code. Enrol sent `registry.Enroll(gno.land/r/<addr>/myvault, "My Vault")` and showed the registry's error line.
+- `/lab` connected and kept the attack disabled with the not-ready panel, which is correct while the lab realms are absent.
+- The CSP `frame-ancestors 'none'` blocked an iframe, which confirms the header is live.
+- The only remaining dev-overlay issues come from browser extensions. `<body>` gets `suppressHydrationWarning` because extensions edit its class.
+- The 375 px width check (FR-F-42) was reviewed in code, not measured: the automation window could not be resized. Long paths now wrap.

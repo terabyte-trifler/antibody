@@ -14,7 +14,22 @@ export interface Network {
   watcherUrl: string;
   ns: string;
   nsB: string;
+  chainName: string; // shown when Adena adds the network
+  guardian: string; // the watcher's reporter/guardian address, pre-filled in /adopt
+  faucet: string; // "" when there is none (gnodev)
+  lab: LabConfig;
 }
+
+/** Attack Lab settings (FR-F-20..25). The exploit realm exposes
+ *  `func <exploitFn>(cur realm, target string)` and refuses any target but
+ *  the lab and demo realms on its own allowlist (FR-D-13). */
+export interface LabConfig {
+  exploitFn: string;
+  resetBlocks: number; // watcher lab.reset_blocks (FR-W-36)
+  minUgnot: number; // balance below which the Lab points to the faucet
+}
+
+const lab: LabConfig = { exploitFn: "Attack", resetBlocks: 20, minUgnot: 2_000_000 };
 
 const presets: Record<NetworkName, Network> = {
   mock: {
@@ -27,6 +42,10 @@ const presets: Record<NetworkName, Network> = {
     watcherUrl: "",
     ns: "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
     nsB: "g1kcdd3n0d472g2p5l8svyg9t0wq6h5857nq992f",
+    chainName: "Mock",
+    guardian: "g1d598tyfatprdstalqutk62cnzpm3thvyy9mypg",
+    faucet: "",
+    lab,
   },
   gnodev: {
     name: "gnodev",
@@ -38,6 +57,10 @@ const presets: Record<NetworkName, Network> = {
     watcherUrl: "http://127.0.0.1:8787",
     ns: "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
     nsB: "g1kcdd3n0d472g2p5l8svyg9t0wq6h5857nq992f",
+    chainName: "gnodev (local)",
+    guardian: "g1d598tyfatprdstalqutk62cnzpm3thvyy9mypg",
+    faucet: "",
+    lab,
   },
   onyx: {
     name: "onyx",
@@ -49,6 +72,10 @@ const presets: Record<NetworkName, Network> = {
     watcherUrl: "",
     ns: "g1sj8xzw3sg9d4ejp8vtwgqfz2pq2x085g2gjp9e",
     nsB: "g1ck0kg3qr5ljfzy6nn4g50xye8umeqgqteeexcv",
+    chainName: "Gno.land Onyx testnet",
+    guardian: "g15mhgzjaaru5tl8eqquvyn2984nmrjekzaxxw9r",
+    faucet: "https://faucet.gno.land",
+    lab,
   },
 };
 
@@ -62,6 +89,12 @@ export function getNetwork(): Network {
     watcherUrl: process.env.NEXT_PUBLIC_WATCHER_URL ?? base.watcherUrl,
     ns: process.env.NEXT_PUBLIC_NS ?? base.ns,
     nsB: process.env.NEXT_PUBLIC_NS_B ?? base.nsB,
+    guardian: process.env.NEXT_PUBLIC_GUARDIAN ?? base.guardian,
+    lab: {
+      ...base.lab,
+      exploitFn: process.env.NEXT_PUBLIC_LAB_EXPLOIT_FN ?? base.lab.exploitFn,
+      resetBlocks: Number(process.env.NEXT_PUBLIC_LAB_RESET_BLOCKS ?? base.lab.resetBlocks),
+    },
   };
 }
 
