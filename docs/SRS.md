@@ -1,15 +1,15 @@
 # Antibody — Software Requirements Specification
 
-**Version 1.1** · 8 Dec 2026 · Terabyte Trifler
+**Version 1.2** · 12 Dec 2026 · Terabyte Trifler
 
-Antibody is an opt-in immune system for Gno.land realms: it blocks an exploit on the attacked realm, immunizes every other subscribed realm within seconds, and publishes an AI-written autopsy read from the attacker's on-chain source. A Next.js mission-control app makes the whole loop visible, and its Attack Lab lets any judge run the attack from their own wallet and watch Antibody stop it. This SRS specifies everything needed to build, test, demo and submit Antibody to the Gnome Tavern hackathon before the **18 Dec 2026, 01:00 UTC (06:30 IST)** deadline.
+Antibody is an opt-in immune system for Gno.land realms: it blocks an exploit on the attacked realm, immunizes every other subscribed realm within seconds, and publishes an AI-written autopsy read from the attacker's on-chain source. Version 1.2 adds **contact tracing**: Antibody finds the other realms that share the bug and warns them privately before they are hit. It also adds a **verified vaccine**, a fix that has been proven against a replay of the attack. A Next.js mission-control app makes the whole loop visible, and its Attack Lab lets any judge run the attack from their own wallet and watch Antibody stop it. This SRS specifies everything needed to build, test, demo and submit Antibody to the Gnome Tavern hackathon before the **18 Dec 2026, 01:00 UTC (06:30 IST)** deadline.
 
 ## Document control
 
 | Field | Value |
 |---|---|
 | Product | Antibody (working name; must not use a "Gno" prefix, see C-9) |
-| Version | 1.1, revised against the published hackathon rules and gno.land docs |
+| Version | 1.2: immunity network extensions (Section 9A) added on top of 1.1 |
 | Target event | Gnome Tavern Hackathon (DoraHacks), submissions close 18 Dec 2026 01:00 UTC / 06:30 IST |
 | Target network | Gno.land testnet Onyx (Test17), chain-id `onyx-1`; local development on gnodev |
 | Language | Gno (realms and packages), Go (watcher, medic), TypeScript / Next.js (mission-control web app), Markdown via `Render()` (on-chain views) |
@@ -28,11 +28,23 @@ Antibody is an opt-in immune system for Gno.land realms: it blocks an exploit on
 | 7 | Gno.land `Render()` dashboard kept as the on-chain, verifiable view and the fallback UI | It remains a Gno-native feature and a backup if the web app fails | 2.3, FR-R-30..34 |
 | 8 | New post-hackathon section on the Builder Retention Prize | Up to 3× the upfront prize for mainnet usage and adoption | 18.4 |
 
-**How to read this SRS.** Sections 1–4 explain what Antibody is and why it wins. Sections 5–10 are the functional requirements, one per component, each with a stable ID (FR-G, FR-R, FR-W, FR-M, FR-D, FR-F). Sections 11–14 define interfaces, quality, security and tests. Sections 15–18 are the demo, schedule, risks and submission checklist.
+**How to read this SRS.** Sections 1–4 explain what Antibody is and why it wins. Sections 5–10 are the functional requirements, one per component, each with a stable ID (FR-G, FR-R, FR-W, FR-M, FR-D, FR-F, and FR-I for the v1.2 immunity network in Section 9A). Sections 11–14 define interfaces, quality, security and tests. Sections 15–18 are the demo, schedule, risks and submission checklist.
 
 **Priority keys.** **M** = must ship for the demo. **S** = should ship if time allows. **C** = could ship, first to cut. Requirements use "shall" for M, "should" for S, "may" for C.
 
 **Namespace notation.** `<ns>` is the deployer's bech32 address (for example `g1jg8m...sqf5`). `<ns-b>` is the second "other team" address that deploys Vault B. Paths in this document are written with these placeholders; `scripts/deploy.sh` substitutes the real addresses.
+
+### Change log (1.1 → 1.2, 12 Dec 2026)
+
+| # | Change | Why | Sections |
+|---|---|---|---|
+| 1 | New component `r/<ns>/immunity`: a companion realm next to the registry for exposures, quorum and a gas-lean `IsBlocked` index | The registry is deployed and immutable; new behaviour goes in a new realm, not a redeploy | 4, 9A, 11.3a |
+| 2 | Contact tracing: an exposure scan of all enrolled realms after every autopsy (FR-I-01..08) | Existing tools block the attacker; nobody finds the *other victims* with the same bug | 2.0, 2.6, 9A.1 |
+| 3 | Private advisories: exposure details encrypted to the owner's public key, with timed disclosure (FR-I-10..14) | A public "realm X has bug Y" record would be an attack guide | 9A.2, TH-17, TH-18 |
+| 4 | Verified vaccine: the Medic's fix is replayed against the attack as a filetest before publication (FR-I-20..25) | A checked fix instead of advice in prose | 9A.3 |
+| 5 | Reporter quorum, provisional antibodies and on-chain appeals (FR-I-30..36) | Answers the single-watcher trust critique (TH-02) | 9A.4, TH-19 |
+| 6 | Herd-immunity metrics (FR-I-40..43) | Makes the network effect measurable and visible in the demo | 9A.5 |
+| 7 | Prior art from 12 Dec research; demo Act 5; judging map; tests T-60..T-71 | Positioning and proof | 2.2, 14.7, 15, 18.2 |
 
 ---
 
@@ -97,6 +109,14 @@ Antibody v1.1 consists of seven deliverables:
 
 **One line:** when one realm on Gno.land is attacked, every other realm becomes immune within seconds, and the attacked realm writes its own post-mortem, because on Gno the attacker's code is public.
 
+**v1.2 thesis: contact tracing for smart contracts.** An immune system does more than fight the infection in front of it. It tells everyone with the same weakness. After every attack, Antibody:
+1. blocks the attacker everywhere (herd immunity)
+2. finds every enrolled realm that has the same bug (exposure scan)
+3. warns those owners privately (encrypted advisory)
+4. hands them a fix that is proven to stop the attack (verified vaccine)
+
+Every step depends on Gno keeping readable source on-chain. On a bytecode chain, steps 2 and 4 would need decompilation and guesswork.
+
 ### 2.0 In plain words
 
 Today a hacked contract dies alone, and the next contract gets hit by the same attacker an hour later. Antibody turns one realm's bad day into everyone's vaccine:
@@ -129,6 +149,19 @@ Today a hacked contract dies alone, and the next contract gets hit by the same a
 
 No project, on Gno or elsewhere, combines runtime invariants, automatic pausing, **cross-protocol immunity** and **source-level autopsy**.
 
+### 2.2a The innovation, stated precisely
+
+| Capability | EVM state of the art (Dec 2026) | Gno.land state of the art | Antibody |
+|---|---|---|---|
+| Stop the first attack | Phylax assertions at L2 sequencers; Forta Firewall pre-execution screening | None at runtime | In-realm invariants and meters; no chain change |
+| Stop the repeat attack elsewhere | Per-customer vendor services | None | Public opt-in registry; blocks by address, calling realm and normalized source hash |
+| Find other realms with the same bug | None automatic | None | **Exposure scan** over on-chain source (9A.1) |
+| Tell them safely | Private emails from security firms, if any | None | **Advisory encrypted to the owner's key**, with timed disclosure (9A.2) |
+| Fix | Human post-mortem, days later | None | **Vaccine invariant proven by replaying the attack** (9A.3) |
+| Trust model | A vendor, or the sequencer | n/a | Scoped reporter keys, k-of-n quorum, on-chain appeals (9A.4) |
+
+No system we found does rows 3 to 5 on any chain. The full combination is new.
+
 ### 2.3 Why only Gno can do this
 
 1. **Source on-chain.** Every Gno realm and every MsgRun transaction carries readable Gno source. The Medic reads the attack itself, not bytecode.
@@ -136,6 +169,8 @@ No project, on Gno or elsewhere, combines runtime invariants, automatic pausing,
 3. **Composable realms.** One shared registry realm can be imported by any protocol with a single line.
 4. **Render().** The dashboard and every autopsy also exist as Markdown pages on gnoweb, served by the chain itself. Mission Control adds the interactive layer on top; `Render()` stays the verifiable source and the fallback UI.
 5. **gnomcp.** An AI agent can query chain state and source through a standard MCP interface.
+6. **Source-level similarity.** Because every enrolled realm's source is readable, "who else has this bug?" becomes a search over source code, not a research project (FR-I-02).
+7. **Replayable proof.** The Medic can rebuild the victim, the attacker and a candidate fix as a local `gno test` filetest, then prove the fix against the real attack (FR-I-21).
 
 ### 2.4 Positioning in Gnome Tavern
 
@@ -490,6 +525,86 @@ Each pack shall ship with tests proving it passes on correct behaviour and fails
 
 ---
 
+## 9A. Functional requirements: immunity network (v1.2)
+
+The v1.2 features live in a new companion realm, `r/<ns>/immunity`, and in the Medic. The registry is deployed and stays unchanged. The immunity realm reads it, and it adds exposures, advisories, quorum and a lean `IsBlocked` index.
+
+**Gas.** Guards subscribe either to `registry.IsBlocked` (v1, as today) or to `immunity.IsBlocked` (v2). The v2 lookup touches only one small index object (FR-I-50), which is how NFR-01 gets met.
+
+### 9A.1 Contact tracing: exposure scan
+
+| ID | Requirement | Pri |
+|---|---|---|
+| FR-I-01 | After an autopsy is produced, and before it is attached (FR-I-14), the Medic shall run an exposure scan over every enrolled realm except the victim and lab realms. | S |
+| FR-I-02 | The scan shall score each realm on four signals. **(a) Same pack:** it imports the pack whose rule was violated. **(b) Same imports:** it imports the package that holds the root cause. **(c) Pattern match:** the normalized source contains the root-cause pattern. The pattern is an AST shape that the Medic derives from the victim's vulnerable function, with identifiers and literals removed (the FR-R-16 normalization). **(d) Exposed surface:** it exports a function with the same parameter shape that reaches the same state mutation. | S |
+| FR-I-03 | Candidates with signal (c), or (a) together with (d), shall be confirmed by an LLM pass. That pass sees the root cause, the candidate's comment-stripped source and a strict JSON schema: `{exposed, confidence, function, reason}`. Model output alone never flags a realm: at least one deterministic signal is required. | S |
+| FR-I-04 | Confirmed exposures shall be written with `immunity.FlagExposure(realm, antibodyID, severity, commitment, ciphertext)` (see 9A.2). Severity is the antibody's severity, minus 1 when confidence is low. | S |
+| FR-I-05 | The scan shall run in bounded time: at most 200 realms, at most 64 KB of source per realm, and 120 s in total. Realms not scanned shall be listed as `unscanned` in the scan report, never as "safe". | S |
+| FR-I-06 | Owners shall be able to call `Acknowledge(realm, exposureID)`, `MarkFixed(realm, exposureID, fixTxHash)` or `Dismiss(realm, exposureID, reason)`. A dismissal counts against the reporter's precision metric (FR-I-42). | S |
+| FR-I-07 | When an exposed realm is fixed, the Medic shall re-run the pattern match on the new source. If the pattern is still there, it shall reopen the exposure with the status `fix-unverified`. | C |
+| FR-I-08 | A subscribed, exposed realm shall automatically get a stricter guard posture until it is fixed. If its Shield delegates to `immunity.Posture(realm)`, the Shield tightens: its meters shrink to the fraction the owner configured (default 50%). This is opt-in and never pauses on its own. | C |
+
+### 9A.2 Private advisories and timed disclosure
+
+| ID | Requirement | Pri |
+|---|---|---|
+| FR-I-10 | Exposure details shall never be published in plaintext before disclosure. The details are the function, the reason and the vaccine. The public record holds only: the realm, the exposure ID, the severity, the height, `commitment = sha256(details ‖ salt)` and `ciphertext`. | S |
+| FR-I-11 | The ciphertext shall be ECIES (secp256k1, AES-256-GCM) to the realm owner's public key. The key is taken from any transaction the owner has signed on chain. If no public key can be found, the record says `owner-key-unknown`, and the owner can register one with `RegisterAdvisoryKey(cur, pubkey)`. | S |
+| FR-I-12 | Mission Control shall decrypt advisories in the browser, using a signature-derived key flow through Adena, or a pasted key for gnokey users. The server never sees plaintext. If the wallet cannot provide decryption, the page shall say so and show the CLI command `antibody-advisory decrypt`. | C |
+| FR-I-13 | Disclosure: the Medic shall publish the salt and plaintext with `Disclose(exposureID, details, salt)` at whichever comes first: (a) the owner marks the exposure fixed; (b) 7 days, or the owner-set window of up to 30 days. The registry shall check that the disclosed details match the commitment. | S |
+| FR-I-14 | While any exposure from an attack is undisclosed, the public autopsy shall be **redacted**. It keeps the summary, the attacker, the violated rule and the verified facts, but withholds the attack steps and the vaccine. Redacted sections are added as an addendum when the last exposure is disclosed. | S |
+
+### 9A.3 Verified vaccine
+
+| ID | Requirement | Pri |
+|---|---|---|
+| FR-I-20 | The Medic's `suggested_fix` (FR-M-11) shall include, where possible, a vaccine: one `shield.Invariant(id, func() bool {...})` or one guard-wrapping change, at most 40 lines of Gno. | S |
+| FR-I-21 | Verification: the Medic shall build a temporary module containing the victim source at the attack height, the attacker source (realm or MsgRun) and the vaccine. It shall run `gno test` with two filetests: **attack**, which must fail with `ANTIBODY:INVARIANT:<vaccine-id>` or `ANTIBODY:RATE`; and **benign**, a legitimate call generated from the victim's own tests or exported API, which must succeed. | S |
+| FR-I-22 | The sandbox shall run with no network, a 60 s timeout, a 512 MB memory cap, and the pinned gno version (`gno version` is recorded). | S |
+| FR-I-23 | The autopsy shall carry a `vaccine` block: the snippet, `verified: pass\|fail\|skipped`, the gno version, the sha256 of the test log, and which filetests passed. Only `pass` vaccines are offered as "verified" in Mission Control; the rest are labelled "unverified suggestion". | S |
+| FR-I-24 | For each exposed realm (9A.1), the Medic shall also try the vaccine against that realm's source. The per-realm result goes into the encrypted advisory. | C |
+| FR-I-25 | The Adopt page shall offer verified vaccines from disclosed autopsies as copyable snippets, with a link to the verification record. | C |
+
+### 9A.4 Reporter quorum, provisional antibodies, appeals
+
+| ID | Requirement | Pri |
+|---|---|---|
+| FR-I-30 | `immunity` shall keep its own record of each registry antibody's lifecycle: `provisional → confirmed → retired`. A provisional antibody blocks for at most `provisionalBlocks`, which the admin sets (default 600, about 1 h on Onyx). | S |
+| FR-I-31 | `Confirm(cur, antibodyID)` by a reporter other than the publisher. The antibody becomes confirmed after `k` confirmations (admin-set; default k = 2, which counts the publisher), or immediately if the victim realm's owner confirms it. | S |
+| FR-I-32 | Independent watchers shall verify before confirming. Each watcher re-reads the failed attack transaction from the chain and checks: the `ANTIBODY:` code; that the victim is enrolled; that the caller matches the antibody; and that the source hash matches. If any check fails, the watcher shall not confirm. | S |
+| FR-I-33 | A blocked address may call `Appeal(cur, antibodyID, statement)` once per antibody; the statement is at most 512 bytes. The victim owner or the admin decides with `DecideAppeal(cur, appealID, grant, reason)`. Granting an appeal retires the antibody for that address only. | S |
+| FR-I-34 | Every confirmation, appeal and decision shall be logged and shown in `Render()` and Mission Control. | S |
+| FR-I-35 | Reporter reputation: published, confirmed, retired-as-false-positive, and appeals granted against them. Mission Control shows each reporter's precision. | S |
+| FR-I-36 | The k-of-n set should include at least one watcher run by a party other than the team before mainnet (Retention plan, 18.4). | C |
+
+### 9A.5 Herd-immunity metrics
+
+| ID | Requirement | Pri |
+|---|---|---|
+| FR-I-40 | **Coverage:** subscribed realms out of enrolled realms, and the share of enrolled realms with at least one invariant. | S |
+| FR-I-41 | **Time to immunity**, per incident: the attack block, then the antibody block, then the confirmation block. Show the median and p90 over the last 30 incidents. The value measured on Onyx on 10 Dec 2026 was 2 blocks (5.6 s). | S |
+| FR-I-42 | **Effectiveness:** calls blocked per antibody (counted by watchers from failed transactions with `ANTIBODY:BLOCKED`), exposures fixed before exploitation, and reporter precision. | S |
+| FR-I-43 | The dashboard shall show these as a "Herd immunity" panel. They shall also be in `immunity.StatsJSON()` and the `Render()` home page. | S |
+
+### 9A.6 Lean immunity check (gas)
+
+| ID | Requirement | Pri |
+|---|---|---|
+| FR-I-50 | `immunity.IsBlocked(addr, path, minSeverity)` shall read one index tree keyed by address or path. The tree holds only the maximum active severity and the expiry. It shall not load antibody records. | M (v2) |
+| FR-I-51 | A `/v2` guard package should cache the result per (caller, block height) inside the Shield, so repeated guarded calls in one block do one lookup. | S (v2) |
+| FR-I-52 | Target: NFR-01, at most 20% overhead on the T-40 withdraw. Today the overhead is +224.6%, of which about 4.2M gas is the registry lookup. | M (v2) |
+
+### 9A.7 Further extensions (C, first to cut)
+
+| ID | Extension |
+|---|---|
+| FR-I-60 | **Behavioural fingerprint.** Record which victim functions were called, which rule broke, and the argument shapes. Rewritten exploits with the same behaviour are flagged `suspected`: a warning only, with blocking opt-in. |
+| FR-I-61 | **Canary realms.** Publicly labelled TEST ONLY decoys holding small value. An attack on one gives early warning. |
+| FR-I-62 | **Agent and wallet pre-check.** Expose `IsBlocked`, exposure posture and quarantine through gnomcp and a read API, so AI agents and wallets warn users before they sign. |
+| FR-I-63 | **`.spec.gno` adapter.** Load invariants written for static verification (gnolang/gno #6588) as runtime checks. |
+
+---
+
 ## 10. Functional requirements: Mission Control (Next.js web app)
 
 Mission Control is the product surface judges and users see. It reads public chain data, listens to the watcher's event stream, and lets visitors sign their own transactions with Adena. It holds no keys and no database.
@@ -626,6 +741,27 @@ func Render(path string) string     { return shield.Banner() + renderVault() }
 | `StatsJSON()`, `RealmsJSON()`, `ListAntibodiesJSON(page)`, `GetAntibodyJSON(id)`, `ListTripsJSON(page)`, `GetAutopsyJSON(id)` | anyone, read-only | Data for Mission Control |
 | `Render(path)` | gnoweb | On-chain dashboard pages |
 
+### 11.3a Immunity realm API (`r/<ns>/immunity`, v1.2, proposed)
+
+| Function | Caller | Effect |
+|---|---|---|
+| `FlagExposure(cur, realm, antibodyID, severity, commitment, ciphertext) string` | reporter | Records an exposure; returns its ID |
+| `Acknowledge` / `MarkFixed(…, fixTxHash)` / `Dismiss(…, reason)` | realm owner | Exposure lifecycle |
+| `Disclose(cur, exposureID, details, salt)` | reporter | Reveals details; panics if sha256 does not match the commitment |
+| `RegisterAdvisoryKey(cur, pubkey)` | any address | Public key used for advisories |
+| `Confirm(cur, antibodyID)` | reporter (not the publisher) | Quorum vote |
+| `Appeal(cur, antibodyID, statement)` / `DecideAppeal(cur, appealID, grant, reason)` | blocked address / owner or admin | Appeals |
+| `SetQuorum(cur, k, provisionalBlocks)` | admin | Trust parameters |
+| `IsBlocked(addr, path, minSeverity) (bool, string)` | anyone | Lean lookup (FR-I-50) |
+| `Posture(realm) int` | anyone | 100, or the tightened meter percent while exposed |
+| `StatsJSON()`, `ExposuresJSON(page)`, `AppealsJSON(page)`, `ReportersJSON()` | anyone | Data for Mission Control |
+
+Data model additions:
+- `Exposure{id, realm, antibodyID, severity, commitment, ciphertext, status(open|acknowledged|fixed|dismissed|fix-unverified), disclosedDetails, createdAt, disclosedAt}`
+- `Confirmation{antibodyID, reporter, height}`
+- `Appeal{id, antibodyID, addr, statement, status, decidedBy, reason}`
+- `Index{key → maxSeverity, expiresAt}`
+
 ### 11.4 Registry data model
 
 | Record | Fields | Storage |
@@ -703,6 +839,11 @@ A security product that can be abused is worse than none. Every threat below has
 | TH-15 | Watcher HTTP endpoints abused | Information leak or forced resets | `/events` is read-only and carries only public data; CORS limited to web origins; `/lab/reset` rate-limited and affects lab realms only | Review |
 | TH-16 | Lab-owner key compromise | Lab realms unpaused or reconfigured | The key owns only lab realms, which hold no real value; it cannot touch demo realms, the registry or the guardian role | Review |
 
+| TH-17 | Exposure flag itself tips off attackers ("realm X is weak") | Targeted attack on an exposed realm before it is fixed | Details are encrypted (FR-I-10, FR-I-11); the autopsy is redacted until disclosure (FR-I-14); the exposed realm already blocks the original attacker; the optional tighter posture (FR-I-08); disclosure is timed | T-64, T-65 |
+| TH-18 | False exposure flags harm a project's reputation | Unfair "vulnerable" label | A deterministic signal is required (FR-I-03); confidence is shown; owners can dismiss with a reason; reporter precision is public (FR-I-35) | T-61 |
+| TH-19 | Colluding reporters confirm a false antibody | Innocent address blocked network-wide | Independent re-verification from chain data (FR-I-32); provisional expiry; appeals (FR-I-33); reporter removal; per-realm `Ignore` | T-68, T-69 |
+| TH-20 | Vaccine sandbox escape, or a resource bomb in attacker source | Medic host compromised | No network, timeouts, memory cap, non-root container; attacker code runs only in the gno VM of `gno test` | T-67 |
+
 **Trust summary.** On-chain protection (invariants, meters, pause check) is trustless: it needs no watcher. Cross-realm immunity and autopsies depend on reporter keys, which are scoped, logged, revocable and overridable per realm. Mission Control is a read-only view plus visitor-signed calls; it holds no trust.
 
 ---
@@ -771,6 +912,23 @@ Tests run on four levels: `gno test` for realms and packages (filetests where us
 | T-55 | Exploit realm called with a non-allowlisted target | Panics with "TEST ONLY: target not allowlisted"; no call is made |
 | T-56 | Lab realm tripped | Unpaused automatically after the configured blocks; sandbox antibody expires on schedule |
 
+### 14.7 Immunity network tests (v1.2)
+
+| ID | Test | Pass condition |
+|---|---|---|
+| T-60 | Two enrolled realms: one that copies the victim's vulnerable pattern under renamed identifiers, and one with the bug fixed | The copy is flagged `exposed`; the fixed one is not; the victim and lab realms are skipped |
+| T-61 | A realm whose only match is the LLM pass, with no deterministic signal | Not flagged |
+| T-62 | 250 enrolled realms | 200 scanned and the rest listed `unscanned`; finishes within 120 s |
+| T-63 | Owner marks an exposure fixed, and the new source still contains the pattern | Reopened as `fix-unverified` |
+| T-64 | Exposure record on chain | Only the commitment and ciphertext are public; the owner's key decrypts the details; a wrong key fails |
+| T-65 | Autopsy while an exposure is undisclosed | Attack steps and the vaccine are withheld; they are added as an addendum after `Disclose`; `Disclose` with a wrong salt panics |
+| T-66 | Vaccine for the abtestvault attack | Attack filetest fails with the vaccine's INVARIANT; benign filetest passes; `verified: pass` is recorded with the log hash |
+| T-67 | Attacker source with an infinite loop or a large allocation | The sandbox times out or hits its cap; `verified: skipped`, with the reason; the Medic keeps running |
+| T-68 | Provisional antibody with k = 2 and only the publisher | Blocks until `provisionalBlocks`, then stops blocking; a second independent confirmation makes it permanent |
+| T-69 | Second watcher sees a mismatched source hash | Refuses to confirm, and logs the reason |
+| T-70 | Appeal granted | The appellant is no longer blocked; other addresses on the same antibody still are |
+| T-71 | v2 guard subscribed to `immunity.IsBlocked` | T-40 overhead ≤ 20% (NFR-01) |
+
 ### 14.6 Acceptance criteria for submission
 
 - [ ] T-01 to T-05 pass, or the fallback design for TH-01 is implemented and tested
@@ -791,8 +949,9 @@ The video is the product for judges: four acts, one continuous Onyx run, a split
 | 0:10–0:30 | 1. Block | Same exploit vs guarded Vault A; terminal shows `ANTIBODY:INVARIANT:vault-solvency`; balance unchanged | "With Antibody, the realm checks its own invariants after every call. The attack simply reverts." |
 | 0:30–0:45 | 2. Immunize | Mission Control live feed: signal → Trip → Publish; Vault A card flips to red Paused; new antibody row | "Within two blocks, the watcher pauses Vault A and publishes the attacker's fingerprint to the shared registry." |
 | 0:45–1:00 | 3. Herd immunity | Attacker retargets Vault B, a different team's protocol; rejected with `ANTIBODY:BLOCKED` | "Vault B was never attacked. It is already immune." |
-| 1:00–1:20 | 4. Autopsy | Autopsy page in Mission Control: summary, attack steps, root cause, suggested fix; cut for 3 s to the same autopsy on gnoweb via `Render()` | "On other chains, attack code is bytecode and the post-mortem takes days. On Gno, code is source, so the realm reads its attacker, and the report lives on-chain." |
-| 1:20–1:30 | Close | Attack Lab URL, README quick-start (15 lines), repo URL | "Try the attack yourself. Then protect your realm with one import. Antibody: an immune system for Gno.land." |
+| 1:00–1:12 | 4. Autopsy | Autopsy page in Mission Control: summary, attack steps, root cause, suggested fix; cut for 3 s to the same autopsy on gnoweb via `Render()` | "On other chains, attack code is bytecode and the post-mortem takes days. On Gno, code is source, so the realm reads its attacker, and the report lives on-chain." |
+| 1:12–1:22 | 5. Contact tracing | Vault C, a third team's realm that was never attacked and uses the same pack, shows "Exposure advisory (encrypted)". The owner decrypts it in Mission Control and sees the matched function and a **verified** vaccine with a green "attack replay: reverted" badge | "And then Antibody does what no security tool does: it finds everyone else with the same bug, tells them privately, and hands them a fix that is proven against the real attack." |
+| 1:22–1:30 | Close | Attack Lab URL, README quick-start (15 lines), repo URL | "Try the attack yourself. Then protect your realm with one import. Antibody: an immune system for Gno.land." |
 
 **Recording rules.**
 
@@ -893,7 +1052,7 @@ The build runs eight days from 9 Dec on two parallel tracks, records the video o
 |---|---|
 | Technical quality (40%) | Runtime invariants, rolling meters, cross-realm subscription, off-chain response loop with measured latency, LLM analysis with schema validation, full test suite and gas benchmarks; everything works as described on Onyx |
 | User appeal (20%) | Mission Control with a live feed; the Attack Lab, where judges run the attack from their own wallet and watch it fail; one-import adoption |
-| Creativity (20%) | No listed submission combines runtime enforcement, herd immunity and source-level autopsy; the autopsy exists only because Gno puts source on-chain |
+| Creativity (20%) | Contact tracing for smart contracts: an exposure scan over on-chain source, private encrypted advisories and attack-replay-verified vaccines. No tool on any chain does this (2.2a). Plus runtime enforcement, herd immunity and source-level autopsy, which exist only because Gno puts source on-chain |
 | Docs and demo (20%) | Four-act split-screen video with visible block heights; README with quick-start, architecture, deployment links and gas numbers |
 
 ### 18.3 DoraHacks page assets
