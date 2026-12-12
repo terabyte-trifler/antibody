@@ -1447,3 +1447,20 @@ The Medic is `watcher/internal/medic`, run in-process by the watcher when `medic
   - Choose a public host for the watcher and get Vercel access for Mission Control.
   - T-52 (manual run with a fresh Adena wallet) needs the user's lab and exploit realms.
   - A real Claude run of the Medic needs credentials.
+
+### C.10 Website gaps and herd-immunity panel (12 Dec 2026)
+
+- **FR-F-30 Unpause.** `components/owner-panel.tsx` connects Adena and shows Unpause only to the Shield owner of a paused realm. It sends one transaction with two messages, `<realm>.Unpause()` and `registry.MarkActive(realm)` (new `callMany` in `lib/adena.ts`, unit-tested).
+- **FR-F-31 Retire.** The panel appears on the realm page and on the autopsy page. Only the victim owner or the registry admin sees it, and a 1–256 character reason is required. `Retire(id, reason)` is sent to the registry.
+- **Verification (gnodev).**
+  - **Setup:** a real attack by `abtestexploit.Drain` paused abtestvault and raised antibody #25.
+  - **Browser check:** with a recording Adena stub, the panel built exactly the expected messages.
+  - **Chain check:** the same calls were run with the owner key. Antibody #25 became retired with the reason, the vault returned to active, and the registry status became active.
+  - **Not covered:** the two-message transaction itself was not signed by a real Adena.
+- **FR-F-16 `/about`.** How it works, why Gno, trust and limits (including the gas overhead), and the TEST ONLY notice. A repo link appears when `NEXT_PUBLIC_REPO_URL` is set. The page is added to the navigation.
+- **FR-I-40..43 herd-immunity panel.** Built early from existing data: `lib/herd.ts` (4 unit tests) and `components/herd-panel.tsx` on the dashboard.
+  - **Coverage:** subscription is read from each realm's on-chain source via `vm/qfile`. Unreadable realms show as unknown, never as "not subscribed".
+  - **Time to immunity:** each antibody is paired with the trip of the same attack transaction. On Onyx: median 2 blocks, p90 5 blocks over 4 incidents.
+  - **Other counts:** active and total antibodies, source-hash copies caught (2 on Onyx), and rejected calls.
+  - **Not covered:** per-antibody blocked counts and reporter precision need FR-I-42 data that the registry does not store.
+- **T-50** now also checks `/about`, the herd panel and the owner panel. It passes 11/11 on Onyx.

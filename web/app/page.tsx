@@ -2,6 +2,7 @@ import Link from "next/link";
 import { BlockTicker } from "@/components/block-ticker";
 import { LiveFeedStream } from "@/components/live-feed-stream";
 import { AntibodyTable } from "@/components/antibody-table";
+import { HerdPanel } from "@/components/herd-panel";
 import { RealmCard } from "@/components/realm-card";
 import { Panel, Tag } from "@/components/ui";
 import { getDashboard } from "@/lib/data";
@@ -50,6 +51,8 @@ export default async function MissionControl() {
           </div>
         ))}
       </dl>
+
+      <HerdPanel herd={d.herd} />
 
       <div className="grid gap-6 lg:grid-cols-[1fr_380px]">
         <div className="space-y-6">

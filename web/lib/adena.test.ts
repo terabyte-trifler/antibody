@@ -98,3 +98,25 @@ describe("Lab state (FR-F-23..25)", () => {
     ]);
   });
 });
+
+describe("callMany", () => {
+  it("sends every call as one transaction, in order", async () => {
+    const { callMany } = await import("./adena");
+    let sent: unknown = null;
+    const p = {
+      DoContract: async (tx: unknown) => {
+        sent = tx;
+        return { code: 0, status: "success", type: "TRANSACTION_SUCCESS", message: "", data: { hash: "h", height: 7 } };
+      },
+    } as unknown as import("./adena").AdenaProvider;
+    const r = await callMany(p, "g1x", [{ pkg: "gno.land/r/a/v", fn: "Unpause", args: [] }, { pkg: "gno.land/r/a/registry", fn: "MarkActive", args: ["gno.land/r/a/v"] }], "owner");
+    expect(r).toMatchObject({ ok: true, hash: "h", height: 7 });
+    expect(sent).toEqual({
+      memo: "owner",
+      messages: [
+        { type: "/vm.m_call", value: { caller: "g1x", send: "", pkg_path: "gno.land/r/a/v", func: "Unpause", args: [] } },
+        { type: "/vm.m_call", value: { caller: "g1x", send: "", pkg_path: "gno.land/r/a/registry", func: "MarkActive", args: ["gno.land/r/a/v"] } },
+      ],
+    });
+  });
+});

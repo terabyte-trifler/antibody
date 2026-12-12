@@ -16,6 +16,7 @@ const nav = [
   { href: "/antibodies", label: "Antibodies" },
   { href: "/lab", label: "Attack Lab" },
   { href: "/adopt", label: "Adopt" },
+  { href: "/about", label: "About" },
 ];
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

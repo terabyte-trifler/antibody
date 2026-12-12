@@ -37,12 +37,13 @@ AUTOPSY=$(jget "$ABS" 'next((a["autopsyID"] for a in d["data"]["items"] if a["au
 
 log "T-50 against $BASE ($NETWORK): $REALMS realms, $ACTIVE active antibodies, $AB_TOTAL total"
 PASSES=0; FAILS=0
-check "/ (dashboard)" / "Antibody" ">$ACTIVE<" ">$REALMS<"
+check "/ (dashboard)" / "Antibody" ">$ACTIVE<" ">$REALMS<" "Herd immunity" "Time to immunity"
 check "/antibodies" /antibodies "Antibodies" "$AB_TOTAL"
-check "/realms/<first>" "/realms/$FIRST_REALM" "${FIRST_REALM##*/}"
+check "/realms/<first>" "/realms/$FIRST_REALM" "${FIRST_REALM##*/}" "Owner actions"
 [ -n "$AUTOPSY" ] && check "/autopsy/$AUTOPSY" "/autopsy/$AUTOPSY" "Verified on-chain facts" "Autopsy #$AUTOPSY"
 check "/autopsy/999999 (missing)" /autopsy/999999 "Autopsy not found"
 check "/lab" /lab "Attack Lab" "TEST ONLY"
+check "/about" /about "About Antibody" "Test only"
 check "/adopt" /adopt "Adopt Antibody" "gno.land/p/$NS/antibody"
 check "/api/lab" /api/lab "\"exploit\":\"gno.land/r/$NS/exploit\""
 read -r code _ <<<"$(page /realms/gno.land/r/nobody/x)"; [ "$code" != 500 ] && { echo "  PASS unknown realm is not a 500           ($code)"; PASSES=$((PASSES+1)); } || { echo "  FAIL unknown realm returned 500"; FAILS=$((FAILS+1)); }

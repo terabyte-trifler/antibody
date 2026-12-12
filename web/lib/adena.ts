@@ -105,9 +105,20 @@ function str(v: unknown): string {
  *  reverted call is a normal outcome here, not an exception: the Lab
  *  expects ANTIBODY:INVARIANT and ANTIBODY:BLOCKED. */
 export async function call(p: AdenaProvider, caller: string, pkg: string, fn: string, args: string[]): Promise<CallResult> {
+  return callMany(p, caller, [{ pkg, fn, args }], "antibody lab");
+}
+
+/** callMany sends several MsgCalls in one transaction, so they succeed or
+ *  revert together (e.g. Unpause plus registry.MarkActive, FR-F-30). */
+export async function callMany(
+  p: AdenaProvider,
+  caller: string,
+  calls: { pkg: string; fn: string; args: string[] }[],
+  memo: string,
+): Promise<CallResult> {
   const r = await p.DoContract({
-    messages: [{ type: "/vm.m_call", value: { caller, send: "", pkg_path: pkg, func: fn, args } }],
-    memo: "antibody lab",
+    messages: calls.map((c) => ({ type: "/vm.m_call" as const, value: { caller, send: "", pkg_path: c.pkg, func: c.fn, args: c.args } })),
+    memo,
   });
   return parseCall(r);
 }

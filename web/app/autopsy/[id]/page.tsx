@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { realmHref } from "@/components/antibody-table";
 import { Markdown } from "@/components/markdown";
+import { OwnerPanel } from "@/components/owner-panel";
 import { Panel, Tag } from "@/components/ui";
 import { getAutopsy } from "@/lib/data";
 import { shortAddr, shortPath } from "@/lib/format";
@@ -46,6 +47,9 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
           {a.callerPath && <span title={a.callerPath}>via {shortPath(a.callerPath)}</span>}
           <a className="underline" href={d.network.explorerTx(a.txHash)}>failed tx</a>
         </div>
+      )}
+      {a && a.status === "active" && (
+        <OwnerPanel realmPath={a.victim} retirers={d.retirers} antibodies={[{ id: a.id, status: a.status }]} />
       )}
       <Panel title="Report">
         <Markdown source={d.autopsy.markdown} />

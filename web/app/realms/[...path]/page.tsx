@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { AntibodyTable } from "@/components/antibody-table";
+import { OwnerPanel } from "@/components/owner-panel";
 import { RealmCard } from "@/components/realm-card";
 import { Panel, Tag } from "@/components/ui";
 import { getRealmDetail } from "@/lib/data";
@@ -60,6 +61,13 @@ export default async function Page({ params }: { params: Promise<{ path: string[
               </>
             )}
           </dl>
+          <OwnerPanel
+            realmPath={path}
+            shieldOwner={d.status?.owner ?? d.realm.owner}
+            paused={(d.status?.state ?? d.realm.status) === "paused"}
+            retirers={[d.realm.owner, d.admin].filter(Boolean)}
+            antibodies={d.antibodies.map((a) => ({ id: a.id, status: a.status }))}
+          />
           {gnoweb && (
             <a className="block text-xs text-accent underline" href={gnoweb}>
               The same status on-chain via Render()
