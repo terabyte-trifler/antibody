@@ -97,6 +97,14 @@ Antibody v1.1 consists of seven deliverables:
 
 **One line:** when one realm on Gno.land is attacked, every other realm becomes immune within seconds, and the attacked realm writes its own post-mortem, because on Gno the attacker's code is public.
 
+### 2.0 In plain words
+
+Today a hacked contract dies alone, and the next contract gets hit by the same attacker an hour later. Antibody turns one realm's bad day into everyone's vaccine:
+- the attack is reverted
+- every subscribed realm blocks the attacker within seconds
+- realms with the same bug are warned before they are hit (FR-X-01)
+- a verified fix is published on-chain (FR-X-02)
+
 ### 2.1 The problem
 
 - Exploits finish in under a minute, but most protocols still pause by hand through a multisig, which takes 15–60 minutes.
@@ -114,6 +122,10 @@ Antibody v1.1 consists of seven deliverables:
 | Phylax Credible Layer (EVM) | Enforced only at the sequencer of L2s that adopt it; not on Gno |
 | EIP-7906 (EVM) | Draft; depends on EIP-8141; not on Gno |
 | Hypernative, Hexagate (EVM) | Closed SaaS; each customer protected alone; no shared immunity |
+| Forta Firewall (EVM, live Nov 2024) | Pre-execution AI risk scoring by an attester network; protocols integrate through a proxy, rollups through their RaaS provider. Risk scores from an outside network, not owner-declared invariants; no published cross-protocol antibody record; no source autopsy. |
+| CrossCheck, Bouncer, RealmCheck, RealmGuard (Gno, 2026) | Static analysis, invariant fuzzing and on-chain audit attestations *before* deploy. Complementary: they find bugs ahead of time; Antibody stops the ones they miss, live. |
+| Dora (gno.land's own AI security harness, 2026) | Continuous AI auditing of code. No runtime enforcement, no automatic response. |
+| `.spec.gno` formal verification RFC (gnolang/gno #6588) | Proves invariants statically. Antibody enforces the same kind of invariant at runtime and could reuse its specs (FR-X-09). |
 
 No project, on Gno or elsewhere, combines runtime invariants, automatic pausing, **cross-protocol immunity** and **source-level autopsy**.
 
