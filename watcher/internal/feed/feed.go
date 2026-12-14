@@ -140,6 +140,10 @@ func (h *Hub) ServeEvents(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Accel-Buffering", "no")
 	c, past := h.subscribe()
 	defer h.unsubscribe(c)
+	// Send bytes at once: proxies such as Cloudflare hold the response
+	// headers until the first body bytes arrive, which would stall
+	// EventSource on a quiet stream.
+	fmt.Fprint(w, ": connected\n\n")
 	for _, e := range past {
 		writeEvent(w, e)
 	}
